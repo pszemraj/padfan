@@ -2,23 +2,39 @@
 
 [Back to the README](../README.md)
 
-## Foreground control and stopping
+## Running commands
 
-For an optional foreground command-line controller, first choose **Quit** from
-the tray menu. From PowerShell in this repository:
+The tray app and the command line are the same `padfan.exe`. In PowerShell, point
+`$exe` at the [installed copy](../README.md#install-for-your-user):
 
 ```powershell
-$exe = (Resolve-Path .\target\release\padfan.exe).Path
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
+& $exe curves | Out-Host
+```
+
+For a copy you have not installed, open PowerShell in its folder and use
+`$exe = (Resolve-Path .\padfan.exe).Path`. A source build puts that folder at
+`target\release` in the checkout. Piping to `Out-Host` makes PowerShell wait for
+the command and show its output in order.
+
+## Foreground control and stopping
+
+To control the pad from a terminal instead of the tray, first choose **Quit** in
+the tray panel or menu, then run:
+
+```powershell
 & $exe run --curve quiet | Out-Host
 ```
 
-To stop either interface, open another PowerShell window in this repository:
+Press Ctrl+C to stop. To stop padfan from another PowerShell window, whether it is
+running in the tray or a terminal, set `$exe` there as above and run:
 
 ```powershell
-$exe = (Resolve-Path .\target\release\padfan.exe).Path
 & $exe stop | Out-Host
 Get-Process padfan -ErrorAction SilentlyContinue
 ```
+
+The second line prints nothing once padfan has exited.
 
 Control, inspection and tests refuse to start while another padfan instance owns
 the pad. Known Synapse, FanControl, OpenBlade and R-Helper processes are also
@@ -31,9 +47,7 @@ detection, not a device ownership lock shared with those applications.
 | --- | --- |
 | No arguments, or `tray` | Open the tray app using the remembered mode. |
 | `tray --curve quiet` | Override the remembered mode for this launch. |
-| `run --curve quiet` | Control with the recovered custom CPU Quiet curve. |
-| `run --curve medium` | Control with the saved CPU Balanced curve. |
-| `run --curve aggressive` | Control with Performance, the original padfan curve. |
+| `run --curve quiet` | Control the pad from the terminal with Quiet. Also accepts `medium`, `aggressive` and `custom`. |
 | `run --quiet` or `run -q` | Suppress output and avoid attaching a console. |
 | `curves` | Print a comparison of all four curves without accessing hardware. |
 | `curves --temperature 92` | Calculate each curve's demand at 92°C without hardware. |
@@ -104,22 +118,22 @@ file, including for isolated testing. Reading defaults does not create a file.
 
 ## Fan curves
 
-The built-in points come from saved Synapse CPU Quiet, Balanced and Performance
-profiles. padfan uses its own copy of these points and does not read Synapse's
-settings files at runtime.
+Medium and Aggressive use the points of Razer Synapse's Balanced and Performance
+CPU profiles. Quiet is a modified version of Synapse's Quiet profile that stays
+low until the CPU is hot. The points are built in; padfan does not read Synapse's
+settings files.
 
-| padfan preset | Synapse profile | Control points (°C → RPM, before rounding) |
+| padfan preset | Based on Synapse's | Control points (°C → RPM, before rounding) |
 | --- | --- | --- |
-| `quiet` | Customized Quiet | 40 → 500, 50 → 500, 85 → 1000, 90 → 1951, 100 → 2569 |
+| `quiet` | Quiet, modified | 40 → 500, 50 → 500, 85 → 1000, 90 → 1951, 100 → 2569 |
 | `medium` | Balanced | 40 → 1000, 90 → 2200, 100 → 2200 |
 | `aggressive` | Performance | 40 → 1000, 55 → 2000, 80 → 2700, 100 → 2700 |
-| `custom` | User configured | Starts with Medium's points. |
+| `custom` | Your own points | Starts with Medium's points. |
 
 Quiet stays at 500 RPM through 50°C, reaches 1000 at 85°C and about 1950 at
-90°C, then makes the final ramp to about 2550 at 100°C. Medium caps at 2200;
-the customized Quiet curve can exceed it above roughly 95°C. Aggressive reaches
-2700 at 80°C. Use `curves` to compare the actual rounded targets at other
-temperatures.
+90°C, then makes the final ramp to about 2550 at 100°C. Medium stops at 2200, so
+Quiet runs faster than Medium from about 95°C. Aggressive reaches 2700 at 80°C.
+Use `curves` to compare the actual rounded targets at other temperatures.
 
 Demand is linearly interpolated, clamped outside the curve and rounded to the
 nearest 50 RPM; halfway values round upward. See [hardware behavior](hardware.md)
