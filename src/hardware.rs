@@ -13,6 +13,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 
 use crate::protocol::{self, Report};
 
+/// Encodes text as a NUL-terminated Windows UTF-16 string.
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
@@ -86,6 +87,40 @@ impl Cpu {
 pub(crate) struct Pad(OwnedHandle);
 
 impl Pad {
+    /// Sends a nonzero 50-RPM demand up to 2700 RPM and checks its echo.
+    /// Returns InvalidInput for other values, or I/O/protocol errors.
+    pub(crate) fn demand(&mut self, rpm: u16) -> io::Result<()> {
+        if !(50..=2700).contains(&rpm) || !rpm.is_multiple_of(50) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "demand must be 50..=2700 RPM in steps of 50",
+            ));
+        }
+        let payload = [1, 5, (rpm / 50) as u8];
+        if self.exchange(protocol::request(false, 0x0d, 1, payload))? != payload {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected demand echo",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reads brightness, sets zero only if needed, then verifies readback.
+    /// Uses pad-specific 0F/04; returns I/O/protocol errors.
+    pub(crate) fn dark(&mut self) -> io::Result<()> {
+        if self.brightness()? != 0 {
+            let payload = self.exchange(protocol::request(true, 0x0f, 4, [1, 0, 0]))?;
+            if payload != [1, 0, 0] || self.brightness()? != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "brightness off was not confirmed",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Opens only the pad's MI_00 consumer collection with 91 feature bytes.
     /// Returns NotFound when absent, or the OS error for a matching inaccessible pad.
     pub(crate) fn open() -> io::Result<Self> {
@@ -125,7 +160,9 @@ impl Pad {
             if !text.contains("vid_1532&pid_0f43&mi_00") {
                 continue;
             }
-            let handle = open(&wide(&text), GENERIC_READ | GENERIC_WRITE)?;
+            // Query collection capabilities without requesting input-device access.
+            let path: Vec<u16> = path.iter().copied().chain(Some(0)).collect();
+            let Ok(handle) = open(&path, 0) else { continue };
             let mut data = 0;
             // SAFETY: valid HID handle and out pointer; the preparsed data is freed below.
             if !unsafe { HidD_GetPreparsedData(handle.as_raw_handle(), &mut data) } {
@@ -142,7 +179,7 @@ impl Pad {
                 && caps.OutputReportByteLength == 0
                 && caps.FeatureReportByteLength == 91
             {
-                return Ok(Self(handle));
+                return open(&path, GENERIC_READ | GENERIC_WRITE).map(Self);
             }
         }
         Err(io::Error::new(
