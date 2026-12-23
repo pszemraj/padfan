@@ -184,6 +184,7 @@ mod tests {
                 (palette.muted, palette.card),
                 (palette.warning, palette.window),
                 (palette.on_accent, palette.accent),
+                (palette.accent, palette.card),
             ] {
                 let ratio = contrast(text, background);
                 assert!(ratio >= 4.5, "{text:?} on {background:?}: {ratio:.2}");

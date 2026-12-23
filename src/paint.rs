@@ -310,6 +310,22 @@ impl Canvas {
 
     /// Paints the finished frame in response to `WM_PAINT`.
     pub(crate) fn present(self, window: HWND) {
+        let mut paint = PAINTSTRUCT::default();
+        // SAFETY: BeginPaint and EndPaint pair on the caller's window.
+        unsafe {
+            let target = BeginPaint(window, &mut paint);
+            self.copy_to(target, 0, 0);
+            EndPaint(window, &paint);
+        }
+    }
+
+    /// Copies the finished frame to a device context.
+    ///
+    /// # Arguments
+    ///
+    /// * `target` - A live device context.
+    /// * `x`, `y` - Position of the frame's top-left corner in physical pixels.
+    pub(crate) fn copy_to(&self, target: HDC, x: i32, y: i32) {
         let (width, height) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -323,12 +339,9 @@ impl Canvas {
             },
             ..Default::default()
         };
-        let mut paint = PAINTSTRUCT::default();
-        // SAFETY: BeginPaint and EndPaint pair on the caller's window. The DIB section
-        // holds width * height 32-bit pixels, the pixmap's exact size. Every GDI object
-        // is deselected before deletion.
+        // SAFETY: the DIB section holds width * height 32-bit pixels, the pixmap's exact
+        // size. Every GDI object is deselected before deletion.
         unsafe {
-            let target = BeginPaint(window, &mut paint);
             let memory = CreateCompatibleDC(target);
             let mut bits = null_mut();
             let bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -344,12 +357,11 @@ impl Canvas {
                 for text in &self.texts {
                     self.draw_text(memory, text);
                 }
-                BitBlt(target, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+                BitBlt(target, x, y, width, height, memory, 0, 0, SRCCOPY);
                 SelectObject(memory, previous);
                 DeleteObject(bitmap);
             }
             DeleteDC(memory);
-            EndPaint(window, &paint);
         }
     }
 

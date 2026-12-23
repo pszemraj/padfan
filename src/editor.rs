@@ -1,4 +1,4 @@
-//! Custom CPU fan curve editor: a draggable graph beside its exact values.
+//! Custom CPU fan curve editor: a draggable graph beside a table of its points.
 
 use std::cell::RefCell;
 use std::io;
@@ -8,10 +8,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     DC_BRUSH, DeleteObject, GetStockObject, HDC, SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::EM_SETSEL;
+use windows_sys::Win32::UI::Controls::{
+    CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT, CDRF_SKIPDEFAULT, EM_LIMITTEXT, EM_SETSEL, NM_CUSTOMDRAW,
+    NMCUSTOMDRAW, NMHDR,
+};
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_A, VK_CONTROL, VK_DELETE,
+    EnableWindow, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_A, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -19,27 +23,52 @@ use crate::curve::Point;
 use crate::graph::{Graph, Mark};
 use crate::hardware::wide;
 use crate::paint::{self, Align, Area, Canvas, Style, repaint};
-use crate::settings::{format_points, parse_points};
+use crate::settings::{ORDER, out_of_order, parse_rpm, parse_temperature};
 use crate::theme;
 
 const CLASS: &str = "padfan-custom-curve";
 const SAVE: i32 = IDOK;
 const CANCEL: i32 = IDCANCEL;
-const INPUT: i32 = 100;
+const ADD: i32 = 99;
+/// ID of the first table control; the rest follow by row, then column.
+const CELLS: i32 = 100;
+
+/// Rows of controls. Longer curves scroll through them.
+const ROWS: usize = 9;
+const COLUMNS: usize = 3;
+const TEMPERATURE: usize = 0;
+const SPEED: usize = 1;
+const REMOVE: usize = 2;
 
 const STYLE: WINDOW_STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 const WIDTH: f32 = 684.0;
 const HEIGHT: f32 = 412.0;
 const GRAPH: Area = Area::new(16.0, 16.0, 484.0, 332.0);
-const VALUES: Area = Area::new(512.0, 44.0, 156.0, 304.0);
+const TABLE: Area = Area::new(512.0, 16.0, 156.0, 332.0);
+const ADD_AREA: Area = Area::new(TABLE.x + 4.0, 311.0, 148.0, 32.0);
 const MESSAGE: Area = Area::new(18.0, 364.0, 440.0, 32.0);
 
+/// What is typed in one table row: a temperature and a speed.
+type Row = [String; 2];
+
+struct Invalid {
+    row: usize,
+    column: usize,
+    message: &'static str,
+}
+
 struct State {
-    /// The last valid curve; the text may currently be invalid.
+    /// The last valid curve; the table may currently be invalid.
     points: Vec<Point>,
-    error: Option<String>,
+    /// The table's text, with one row for each point.
+    rows: Vec<Row>,
+    error: Option<Invalid>,
     graph: Graph,
     selected: Option<usize>,
+    /// The point shown in the first row of controls.
+    first: usize,
+    /// Mouse-wheel movement smaller than one row.
+    wheel: i32,
     dragging: bool,
     saving: bool,
 }
@@ -50,9 +79,12 @@ thread_local! {
     static STATE: RefCell<State> = const {
         RefCell::new(State {
             points: Vec::new(),
+            rows: Vec::new(),
             error: None,
             graph: Graph::empty(),
             selected: None,
+            first: 0,
+            wheel: 0,
             dragging: false,
             saving: false,
         })
@@ -71,6 +103,52 @@ fn scale(window: HWND) -> f32 {
 fn item(window: HWND, id: i32) -> HWND {
     // SAFETY: the window belongs to the calling thread.
     unsafe { GetDlgItem(window, id) }
+}
+
+const fn cell_id(row: usize, column: usize) -> i32 {
+    CELLS + (row * COLUMNS + column) as i32
+}
+
+/// Finds the row and column of a table control from its ID.
+fn cell(id: i32) -> Option<(usize, usize)> {
+    let index = usize::try_from(id - CELLS).ok()?;
+    (index < ROWS * COLUMNS).then_some((index / COLUMNS, index % COLUMNS))
+}
+
+fn row_area(row: usize) -> Area {
+    Area::new(TABLE.x + 4.0, 44.0 + row as f32 * 29.0, 144.0, 28.0)
+}
+
+fn cell_area(row: usize, column: usize) -> Area {
+    let (x, width) = [(4.0, 46.0), (54.0, 58.0), (116.0, 24.0)][column];
+    let area = row_area(row);
+    Area::new(area.x + x, area.y + 2.0, width, 24.0)
+}
+
+/// Every child control with its bounds, in tab order.
+fn controls() -> impl Iterator<Item = (i32, Area)> {
+    (0..ROWS * COLUMNS)
+        .map(|index| {
+            let (row, column) = (index / COLUMNS, index % COLUMNS);
+            let Area {
+                x,
+                y,
+                width,
+                height,
+            } = cell_area(row, column);
+            let area = if column == REMOVE {
+                Area::new(x, y, width, height)
+            } else {
+                // The field's drawn box surrounds its borderless edit control.
+                Area::new(x + 4.0, y + 2.5, width - 8.0, height - 5.0)
+            };
+            (cell_id(row, column), area)
+        })
+        .chain([
+            (ADD, ADD_AREA),
+            (SAVE, Area::new(476.0, 364.0, 92.0, 32.0)),
+            (CANCEL, Area::new(576.0, 364.0, 92.0, 32.0)),
+        ])
 }
 
 fn set_visible(window: HWND, visible: bool) -> io::Result<()> {
@@ -124,28 +202,16 @@ fn layout(window: HWND) {
             frame.bottom - frame.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        let previous = SendMessageW(item(window, INPUT), WM_GETFONT, 0, 0);
-        for (id, [x, y, width, height]) in [
-            (
-                INPUT,
-                [
-                    VALUES.x + 10.0,
-                    VALUES.y + 8.0,
-                    VALUES.width - 18.0,
-                    VALUES.height - 16.0,
-                ],
-            ),
-            (SAVE, [476.0, 364.0, 92.0, 32.0]),
-            (CANCEL, [576.0, 364.0, 92.0, 32.0]),
-        ] {
+        let previous = SendMessageW(item(window, CELLS), WM_GETFONT, 0, 0);
+        for (id, area) in controls() {
             let control = item(window, id);
             SendMessageW(control, WM_SETFONT, font as usize, 1);
             MoveWindow(
                 control,
-                pixels(x),
-                pixels(y),
-                pixels(width),
-                pixels(height),
+                pixels(area.x),
+                pixels(area.y),
+                pixels(area.width),
+                pixels(area.height),
                 1,
             );
         }
@@ -159,11 +225,19 @@ fn layout(window: HWND) {
 fn restyle(window: HWND) {
     let palette = theme::palette();
     theme::style_frame(window, palette);
-    for id in [INPUT, SAVE, CANCEL] {
+    for (id, _) in controls() {
         theme::style_control(item(window, id), palette);
         repaint(item(window, id));
     }
     repaint(window);
+}
+
+/// Repaints the window and the buttons drawn to match its selected row.
+fn refresh(window: HWND) {
+    repaint(window);
+    for row in 0..ROWS {
+        repaint(item(window, cell_id(row, REMOVE)));
+    }
 }
 
 fn draw(window: HWND) {
@@ -171,11 +245,13 @@ fn draw(window: HWND) {
     // SAFETY: the output rectangle is writable.
     unsafe { GetClientRect(window, &mut client) };
     let palette = theme::palette();
+    // SAFETY: the focused window, if any, belongs to this thread.
+    let focus = cell(unsafe { GetDlgCtrlID(GetFocus()) });
     let frame = with(|state| {
         let scale = scale(window);
         let mut canvas = Canvas::new(client.right, client.bottom, scale, palette.window)?;
         canvas.round_rect(GRAPH, 8.0, palette.card);
-        canvas.round_rect(VALUES, 8.0, palette.card);
+        canvas.round_rect(TABLE, 8.0, palette.card);
         if !state.points.is_empty() {
             let mark = Mark::Handles(state.selected);
             state.graph.draw(&mut canvas, palette, &state.points, mark);
@@ -186,18 +262,64 @@ fn draw(window: HWND) {
             color: palette.muted,
             align: Align::Left,
         };
-        let heading = Area::new(VALUES.x + 2.0, 16.0, VALUES.width, 22.0);
-        canvas.text("Temperature (°C) : RPM", heading, style);
-        match &state.error {
-            Some(error) => canvas.text(
-                error,
-                MESSAGE,
+        for (column, heading) in [(TEMPERATURE, "°C"), (SPEED, "RPM")] {
+            let field = cell_area(0, column);
+            canvas.text(
+                heading,
+                Area::new(field.x, 22.0, field.width - 6.0, 20.0),
                 Style {
-                    color: palette.warning,
-                    bold: true,
+                    align: Align::Right,
                     ..style
                 },
-            ),
+            );
+        }
+        for row in 0..ROWS.min(state.rows.len()) {
+            let point = state.first + row;
+            if state.selected == Some(point) {
+                canvas.round_rect(row_area(row), 6.0, palette.hover);
+            }
+            for column in [TEMPERATURE, SPEED] {
+                let field = cell_area(row, column);
+                canvas.round_rect(field, 4.0, palette.window);
+                let invalid = state
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| (error.row, error.column) == (point, column));
+                let outline = if invalid {
+                    palette.warning
+                } else if focus == Some((row, column)) {
+                    palette.accent
+                } else {
+                    continue;
+                };
+                canvas.round_outline(field, 4.0, 1.5, outline);
+            }
+        }
+        if state.rows.len() > ROWS {
+            let (top, height) = (row_area(0).y, 29.0 * ROWS as f32 - 1.0);
+            let unit = height / state.rows.len() as f32;
+            let thumb = Area::new(
+                TABLE.x + TABLE.width - 6.0,
+                top + state.first as f32 * unit,
+                3.0,
+                ROWS as f32 * unit,
+            );
+            canvas.round_rect(thumb, 1.5, palette.muted);
+        }
+        match &state.error {
+            Some(error) => {
+                // The command line shows the same messages after a "padfan:" prefix.
+                let (initial, rest) = error.message.split_at(1);
+                canvas.text(
+                    initial.to_uppercase() + rest,
+                    MESSAGE,
+                    Style {
+                        color: palette.warning,
+                        bold: true,
+                        ..style
+                    },
+                );
+            }
             None => canvas.text(
                 "Drag points to adjust. Double-click to add, right-click to remove.",
                 MESSAGE,
@@ -214,18 +336,120 @@ fn draw(window: HWND) {
     }
 }
 
-/// Validates the typed values and shows them on the graph.
-fn read_text(window: HWND) {
-    let input = item(window, INPUT);
-    // SAFETY: input is a live edit control; the buffer includes the NUL terminator.
-    let text = unsafe {
-        let mut text = vec![0u16; GetWindowTextLengthW(input) as usize + 1];
-        let copied = GetWindowTextW(input, text.as_mut_ptr(), text.len() as i32);
-        String::from_utf16_lossy(&text[..copied as usize])
+/// Draws the table's flat buttons, which Windows would otherwise give borders.
+fn draw_button(window: HWND, draw: &NMCUSTOMDRAW) {
+    let palette = theme::palette();
+    let id = draw.hdr.idFrom as i32;
+    let has = |flag| draw.uItemState & flag != 0;
+    let on_selected_row =
+        cell(id).is_some_and(|(row, _)| with(|state| state.selected == Some(state.first + row)));
+    let background = if on_selected_row {
+        palette.hover
+    } else {
+        palette.card
     };
+    let (width, height) = (draw.rc.right - draw.rc.left, draw.rc.bottom - draw.rc.top);
+    let scale = scale(window);
+    let Some(mut canvas) = Canvas::new(width, height, scale, background) else {
+        return;
+    };
+    let (width, height) = (width as f32 / scale, height as f32 / scale);
+    let area = Area::new(1.0, 1.0, width - 2.0, height - 2.0);
+    if has(CDIS_HOT) {
+        let highlight = if on_selected_row {
+            palette.grid
+        } else {
+            palette.hover
+        };
+        canvas.round_rect(area, 5.0, highlight);
+    }
+    if has(CDIS_FOCUS) {
+        canvas.round_outline(area, 5.0, 1.5, palette.accent);
+    }
+    if id == ADD {
+        canvas.text(
+            "+  Add point",
+            area,
+            Style {
+                size: 13.0,
+                bold: true,
+                color: if has(CDIS_HOT) {
+                    palette.text
+                } else {
+                    palette.accent
+                },
+                align: Align::Center,
+            },
+        );
+    } else {
+        let (x, y) = (width / 2.0, height / 2.0);
+        let color = if has(CDIS_DISABLED) {
+            palette.grid
+        } else if has(CDIS_HOT) {
+            palette.text
+        } else {
+            palette.muted
+        };
+        for slope in [-4.0, 4.0] {
+            canvas.line(
+                &[(x - 4.0, y - slope), (x + 4.0, y + slope)],
+                1.5,
+                color,
+                255,
+            );
+        }
+    }
+    canvas.copy_to(draw.hdc, draw.rc.left, draw.rc.top);
+}
+
+fn text(control: HWND) -> String {
+    // SAFETY: the control belongs to this thread; the buffer includes the NUL terminator.
+    unsafe {
+        let mut text = vec![0u16; GetWindowTextLengthW(control) as usize + 1];
+        let copied = GetWindowTextW(control, text.as_mut_ptr(), text.len() as i32);
+        String::from_utf16_lossy(&text[..copied as usize])
+    }
+}
+
+/// Validates the whole table, locating the first value that needs correcting.
+fn validate(rows: &[Row]) -> Result<Vec<Point>, Invalid> {
+    let mut points = Vec::with_capacity(rows.len());
+    for (row, [celsius, rpm]) in rows.iter().enumerate() {
+        let invalid = |column| {
+            move |message| Invalid {
+                row,
+                column,
+                message,
+            }
+        };
+        points.push((
+            parse_temperature(celsius).map_err(invalid(TEMPERATURE))?,
+            parse_rpm(rpm).map_err(invalid(SPEED))?,
+        ));
+    }
+    match out_of_order(&points) {
+        Some(row) => Err(Invalid {
+            row,
+            column: TEMPERATURE,
+            message: ORDER,
+        }),
+        None => Ok(points),
+    }
+}
+
+/// Reads a field the user typed in and shows the curve if the table is valid.
+fn read_field(window: HWND, row: usize, column: usize) {
+    let text = text(item(window, cell_id(row, column)));
     let valid = with(|state| {
-        state.selected = None;
-        match parse_points(&text) {
+        let point = state.first + row;
+        let field = state.rows.get_mut(point)?.get_mut(column)?;
+        // Writing the table also reports a change, but leaves nothing new to read.
+        if *field == text {
+            return None;
+        }
+        *field = text;
+        state.selected = Some(point);
+        match validate(&state.rows) {
             Ok(points) => {
                 state.graph = Graph::new(GRAPH, &points);
                 state.points = points;
@@ -233,42 +457,109 @@ fn read_text(window: HWND) {
             }
             Err(error) => state.error = Some(error),
         }
-        state.error.is_none()
+        Some(state.error.is_none())
     });
+    if let Some(valid) = valid {
+        // SAFETY: the Save button belongs to this window.
+        unsafe { EnableWindow(item(window, SAVE), i32::from(valid)) };
+        refresh(window);
+    }
+}
+
+/// Updates the table's controls to show the rows at the current scroll position.
+fn write_table(window: HWND) {
+    let (rows, first, valid) = with(|state| {
+        let error = state.error.is_none();
+        (state.rows.clone(), state.first, error)
+    });
+    for row in 0..ROWS {
+        let values = rows.get(first + row);
+        for column in 0..COLUMNS {
+            let control = item(window, cell_id(row, column));
+            let usable = values.is_some() && (column != REMOVE || rows.len() > 2);
+            // SAFETY: the controls belong to this window and the text is NUL-terminated.
+            unsafe {
+                // A hidden or disabled control would swallow the keyboard focus.
+                if !usable && GetFocus() == control {
+                    SetFocus(item(window, ADD));
+                }
+                if let Some(value) = values.and_then(|values| values.get(column))
+                    && text(control) != *value
+                {
+                    SetWindowTextW(control, wide(value).as_ptr());
+                }
+                EnableWindow(control, i32::from(usable));
+            }
+            let _ = set_visible(control, values.is_some());
+        }
+    }
     // SAFETY: the Save button belongs to this window.
     unsafe { EnableWindow(item(window, SAVE), i32::from(valid)) };
-    repaint(window);
+    refresh(window);
 }
 
-/// Replaces the typed values with the graph's points.
-fn write_text(window: HWND) -> io::Result<()> {
-    let text = with(|state| {
-        state.error = None;
-        format_points(&state.points).replace('\n', "\r\n")
-    });
-    // Multiline edit controls send no EN_CHANGE for this, so it is not read back.
-    // SAFETY: the edit control and NUL-terminated text are live for the call.
-    let written = unsafe { SetWindowTextW(item(window, INPUT), wide(&text).as_ptr()) };
-    let error = io::Error::last_os_error();
-    // SAFETY: the Save button belongs to this window.
-    unsafe { EnableWindow(item(window, SAVE), 1) };
-    repaint(window);
-    if written == 0 { Err(error) } else { Ok(()) }
-}
-
-/// Applies a graph edit, then updates the text if the edit changed the curve.
+/// Applies an edit made without typing, then updates the table to match.
 fn edit(window: HWND, change: impl FnOnce(&mut State)) {
-    let changed = with(|state| {
+    with(|state| {
         let before = state.points.clone();
         change(state);
-        state.points != before
+        if state.points != before {
+            state.rows = rows(&state.points);
+            state.error = None;
+            // Rescaling during a drag would move the point away from the mouse.
+            if !state.dragging {
+                state.graph = Graph::new(GRAPH, &state.points);
+            }
+        }
+        if let Some(selected) = state.selected {
+            state.first = state
+                .first
+                .clamp((selected + 1).saturating_sub(ROWS), selected);
+        }
+        state.first = state.first.min(state.rows.len().saturating_sub(ROWS));
     });
-    if changed {
-        // The graph keeps the edit even if Windows cannot update the text.
-        let _ = write_text(window);
-    } else {
-        repaint(window);
+    write_table(window);
+}
+
+fn rows(points: &[Point]) -> Vec<Row> {
+    points
+        .iter()
+        .map(|(celsius, rpm)| [celsius.to_string(), rpm.to_string()])
+        .collect()
+}
+
+/// Focuses a table control and selects its text, as the Tab key does.
+fn focus(window: HWND, row: usize, column: usize) {
+    let control = item(window, cell_id(row, column));
+    // SAFETY: the control belongs to this window; buttons ignore the edit message.
+    unsafe {
+        SetFocus(control);
+        SendMessageW(control, EM_SETSEL, 0, -1);
     }
+}
+
+fn add(window: HWND) {
+    edit(window, |state| {
+        if let Some(index) = Graph::split(&mut state.points) {
+            state.selected = Some(index);
+        }
+    });
+    if let Some(row) = with(|state| state.selected?.checked_sub(state.first)) {
+        focus(window, row, TEMPERATURE);
+    }
+}
+
+/// Scrolls the table by whole rows, returning whether it moved.
+fn scroll(window: HWND, by: i32) -> bool {
+    let moved = with(|state| {
+        let last = state.rows.len().saturating_sub(ROWS);
+        let first = state.first.saturating_add_signed(by as isize).min(last);
+        std::mem::replace(&mut state.first, first) != first
+    });
+    if moved {
+        write_table(window);
+    }
+    moved
 }
 
 fn remove(state: &mut State, index: usize) {
@@ -338,8 +629,46 @@ unsafe extern "system" fn procedure(
             match (id, notice) {
                 (SAVE, BN_CLICKED) => with(|state| state.saving = state.error.is_none()),
                 (CANCEL, BN_CLICKED) => close(window),
-                (INPUT, EN_CHANGE) => read_text(window),
-                _ => {}
+                (ADD, BN_CLICKED) => add(window),
+                _ => match (cell(id), notice) {
+                    (Some((row, REMOVE)), BN_CLICKED) => edit(window, |state| {
+                        remove(state, state.first + row);
+                    }),
+                    (Some((_, REMOVE)), _) => {}
+                    (Some((row, column)), EN_CHANGE) => read_field(window, row, column),
+                    (Some((row, _)), EN_SETFOCUS) => {
+                        with(|state| state.selected = Some(state.first + row));
+                        refresh(window);
+                    }
+                    (Some(_), EN_KILLFOCUS) => refresh(window),
+                    _ => {}
+                },
+            }
+        }
+        WM_NOTIFY => {
+            // SAFETY: lparam points to a notification header for this message, and to
+            // the larger custom-draw structure when the code says so.
+            unsafe {
+                let header = &*(lparam as *const NMHDR);
+                let id = header.idFrom as i32;
+                if header.code == NM_CUSTOMDRAW && (id == ADD || cell(id).is_some()) {
+                    draw_button(window, &*(lparam as *const NMCUSTOMDRAW));
+                    return CDRF_SKIPDEFAULT as LRESULT;
+                }
+            }
+        }
+        WM_MOUSEWHEEL => {
+            // Touchpads send many movements smaller than a row.
+            let step = i32::from((wparam >> 16) as i16);
+            let rows = with(|state| {
+                let total = state.wheel + step;
+                state.wheel = total % WHEEL_DELTA as i32;
+                total / WHEEL_DELTA as i32
+            });
+            if rows != 0 && scroll(window, -rows) {
+                // The focused field now shows a different point, so stop editing it.
+                // SAFETY: the window belongs to this thread.
+                unsafe { SetFocus(window) };
             }
         }
         WM_PAINT => draw(window),
@@ -350,17 +679,12 @@ unsafe extern "system" fn procedure(
         WM_CAPTURECHANGED => with(|state| state.dragging = false),
         WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
             let palette = theme::palette();
-            let background = if message == WM_CTLCOLOREDIT {
-                palette.card
-            } else {
-                palette.window
-            };
             let dc = wparam as HDC;
             // SAFETY: Windows supplies the control's DC; the stock brush is never deleted.
             return unsafe {
                 SetTextColor(dc, paint::colorref(palette.text));
-                SetBkColor(dc, paint::colorref(background));
-                SetDCBrushColor(dc, paint::colorref(background));
+                SetBkColor(dc, paint::colorref(palette.window));
+                SetDCBrushColor(dc, paint::colorref(palette.window));
                 GetStockObject(DC_BRUSH) as LRESULT
             };
         }
@@ -461,14 +785,19 @@ impl Editor {
             return Err(error);
         }
         let editor = Self { window, instance };
-        editor.child(
-            "EDIT",
-            "",
-            WS_TABSTOP | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32,
-            INPUT,
-        )?;
-        editor.child("BUTTON", "Save", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, SAVE)?;
-        editor.child("BUTTON", "Cancel", WS_TABSTOP, CANCEL)?;
+        let field = (ES_RIGHT | ES_AUTOHSCROLL) as u32;
+        for row in 0..ROWS {
+            for (column, style) in [(TEMPERATURE, field), (SPEED, field | ES_NUMBER as u32)] {
+                let id = cell_id(row, column);
+                editor.child("EDIT", "", style, id)?;
+                // SAFETY: the new edit control belongs to this window.
+                unsafe { SendMessageW(item(window, id), EM_LIMITTEXT, 8, 0) };
+            }
+            editor.child("BUTTON", "Remove point", 0, cell_id(row, REMOVE))?;
+        }
+        editor.child("BUTTON", "Add point", 0, ADD)?;
+        editor.child("BUTTON", "Save", BS_DEFPUSHBUTTON as u32, SAVE)?;
+        editor.child("BUTTON", "Cancel", 0, CANCEL)?;
         // SAFETY: the window is live and the shared icon stays valid.
         unsafe {
             SendMessageW(
@@ -490,7 +819,7 @@ impl Editor {
                 0,
                 wide(class).as_ptr(),
                 wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | style,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
                 0,
                 0,
                 0,
@@ -515,29 +844,35 @@ impl Editor {
     ///
     /// # Errors
     ///
-    /// Returns a Windows error if the edit control cannot be populated or the
-    /// window cannot be made visible.
+    /// Returns a Windows error if the window cannot be made visible.
     pub(crate) fn show(&self, points: &[Point]) -> io::Result<()> {
-        // SAFETY: the window and edit control belong to this editor and thread.
-        unsafe {
-            if IsWindowVisible(self.window) == 0 {
-                with(|state| {
-                    state.points = points.to_vec();
-                    state.graph = Graph::new(GRAPH, points);
-                    state.selected = None;
-                    state.saving = false;
-                });
-                write_text(self.window)?;
-                set_visible(self.window, true)?;
-            }
-            SetForegroundWindow(self.window);
-            SetFocus(item(self.window, INPUT));
+        // SAFETY: the window belongs to this editor and thread.
+        let opening = unsafe { IsWindowVisible(self.window) } == 0;
+        if opening {
+            with(|state| {
+                state.points = points.to_vec();
+                state.rows = rows(points);
+                state.error = None;
+                state.graph = Graph::new(GRAPH, points);
+                state.selected = None;
+                state.first = 0;
+                state.saving = false;
+            });
+            write_table(self.window);
+            set_visible(self.window, true)?;
+        }
+        // SAFETY: the window belongs to this editor and thread.
+        unsafe { SetForegroundWindow(self.window) };
+        if opening {
+            focus(self.window, 0, TEMPERATURE);
         }
         Ok(())
     }
 
-    /// Offers `message` to the visible editor for Ctrl+A selection, point deletion
-    /// and keyboard navigation before normal message dispatch.
+    /// Offers `message` to the visible editor before normal message dispatch.
+    ///
+    /// Handles Ctrl+A and the Up and Down arrows in a field, Delete for a point
+    /// selected on the graph, and keyboard navigation between controls.
     ///
     /// # Returns
     ///
@@ -549,19 +884,47 @@ impl Editor {
                 return false;
             }
             if message.message == WM_KEYDOWN {
-                let key = message.wParam as u16;
-                let input = item(self.window, INPUT);
-                if key == VK_A && message.hwnd == input && GetKeyState(i32::from(VK_CONTROL)) < 0 {
-                    SendMessageW(input, EM_SETSEL, 0, -1);
-                    return true;
-                }
-                if key == VK_DELETE && message.hwnd == self.window {
-                    edit(self.window, |state| {
-                        if let Some(index) = state.selected {
-                            remove(state, index);
-                        }
-                    });
-                    return true;
+                let held = |key| GetKeyState(i32::from(key)) < 0;
+                match (message.wParam as u16, cell(GetDlgCtrlID(message.hwnd))) {
+                    (VK_A, Some((row, column))) if held(VK_CONTROL) => {
+                        focus(self.window, row, column);
+                        return true;
+                    }
+                    (key @ (VK_UP | VK_DOWN), Some((row, column))) if column != REMOVE => {
+                        let nudge = if column == TEMPERATURE {
+                            Graph::nudge_temperature
+                        } else {
+                            Graph::nudge_speed
+                        };
+                        edit(self.window, |state| {
+                            let index = state.first + row;
+                            nudge(&mut state.points, index, key == VK_UP);
+                        });
+                        focus(self.window, row, column);
+                        return true;
+                    }
+                    // Tab continues into rows that are scrolled out of view.
+                    (VK_TAB, Some((0, TEMPERATURE)))
+                        if held(VK_SHIFT) && scroll(self.window, -1) =>
+                    {
+                        focus(self.window, 0, REMOVE);
+                        return true;
+                    }
+                    (VK_TAB, Some((row, REMOVE)))
+                        if row == ROWS - 1 && !held(VK_SHIFT) && scroll(self.window, 1) =>
+                    {
+                        focus(self.window, row, TEMPERATURE);
+                        return true;
+                    }
+                    (VK_DELETE, None) if message.hwnd == self.window => {
+                        edit(self.window, |state| {
+                            if let Some(index) = state.selected {
+                                remove(state, index);
+                            }
+                        });
+                        return true;
+                    }
+                    _ => {}
                 }
             }
             IsDialogMessageW(self.window, message) != 0
@@ -601,7 +964,7 @@ impl Drop for Editor {
         // SAFETY: the font is deleted after the controls using it. The parent and its
         // children are destroyed before their class is unregistered.
         unsafe {
-            let font = SendMessageW(item(self.window, INPUT), WM_GETFONT, 0, 0);
+            let font = SendMessageW(item(self.window, CELLS), WM_GETFONT, 0, 0);
             DestroyWindow(self.window);
             if font != 0 {
                 DeleteObject(font as _);

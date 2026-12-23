@@ -112,17 +112,56 @@ impl Graph {
     pub(crate) fn drag(&self, points: &mut [Point], index: usize, x: f32, y: f32) {
         let (celsius, rpm) = self.value(x, y);
         points[index].1 = rpm;
-        let (low, high) = self.temperatures;
-        let low = index
-            .checked_sub(1)
-            .map_or(low.max(1.0), |previous| (points[previous].0 + 1.0).floor());
-        let high = points
-            .get(index + 1)
-            .map_or(high, |next| (next.0 - 1.0).ceil());
+        let (low, high) = room(points, index, self.temperatures);
         // Neighbours typed less than two degrees apart leave no whole degree between them.
         if low <= high {
             points[index].0 = celsius.clamp(low, high);
         }
+    }
+
+    /// Moves point `index` to the next whole degree, if its neighbours leave room.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - A valid curve, updated in place and still valid afterwards.
+    /// * `index` - The point to move.
+    /// * `up` - Whether to raise the temperature instead of lowering it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is out of bounds.
+    pub(crate) fn nudge_temperature(points: &mut [Point], index: usize, up: bool) {
+        let celsius = points[index].0;
+        let target = if up {
+            celsius.floor() + 1.0
+        } else {
+            celsius.ceil() - 1.0
+        };
+        let (low, high) = room(points, index, (1.0, 125.0));
+        if (low..=high).contains(&target) {
+            points[index].0 = target;
+        }
+    }
+
+    /// Moves point `index` to the next multiple of 50 RPM within the supported range.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - A valid curve, updated in place and still valid afterwards.
+    /// * `index` - The point to change.
+    /// * `up` - Whether to raise the speed instead of lowering it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is out of bounds.
+    pub(crate) fn nudge_speed(points: &mut [Point], index: usize, up: bool) {
+        let rpm = points[index].1;
+        let target = if up {
+            rpm / 50 * 50 + 50
+        } else {
+            rpm.saturating_sub(1) / 50 * 50
+        };
+        points[index].1 = target.clamp(RPM.0 as u16, RPM.1 as u16);
     }
 
     /// Adds a point at a mouse position within the plot.
@@ -149,6 +188,30 @@ impl Graph {
         }
         points.insert(index, point);
         Some(index)
+    }
+
+    /// Adds a point in the middle of the curve's widest temperature gap, at the speed
+    /// the curve already demands there.
+    ///
+    /// `points` is a valid curve, updated in place and still valid afterwards.
+    ///
+    /// # Returns
+    ///
+    /// The new point's index, or `None` if no gap has room for a whole degree.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `points` has fewer than two points, which no valid curve does.
+    pub(crate) fn split(points: &mut Vec<Point>) -> Option<usize> {
+        let gap = |index: &usize| points[index + 1].0 - points[*index].0;
+        let index = (0..points.len() - 1).max_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+        let celsius = f64::midpoint(points[index].0, points[index + 1].0).round();
+        if celsius <= points[index].0 || celsius >= points[index + 1].0 {
+            return None;
+        }
+        let point = (celsius, interpolate(points, celsius));
+        points.insert(index + 1, point);
+        Some(index + 1)
     }
 
     /// Draws the axes and curve.
@@ -228,6 +291,17 @@ impl Graph {
             Mark::Reading(None) => {}
         }
     }
+}
+
+/// Finds the whole degrees between a point's neighbours, or up to `limits` at the ends.
+fn room(points: &[Point], index: usize, limits: (f64, f64)) -> (f64, f64) {
+    let low = index.checked_sub(1).map_or(limits.0.max(1.0), |previous| {
+        (points[previous].0 + 1.0).floor()
+    });
+    let high = points
+        .get(index + 1)
+        .map_or(limits.1, |next| (next.0 - 1.0).ceil());
+    (low, high)
 }
 
 /// What a graph emphasizes on its curve.
@@ -319,6 +393,42 @@ mod tests {
     }
 
     #[test]
+    fn splitting_fills_the_widest_gap_without_changing_the_curve() {
+        let mut points = Curve::Medium.points().to_vec();
+        let before: Vec<_> = (30..=110)
+            .map(|t| interpolate(&points, f64::from(t)))
+            .collect();
+        assert_eq!(Graph::split(&mut points), Some(1));
+        assert_eq!(points[1], (65.0, 1600));
+        for (index, celsius) in (30..=110).enumerate() {
+            assert_eq!(interpolate(&points, f64::from(celsius)), before[index]);
+        }
+        let mut full = vec![(40.0, 1000), (41.0, 1100), (41.5, 1200)];
+        assert_eq!(Graph::split(&mut full), None);
+        assert_eq!(full.len(), 3);
+    }
+
+    #[test]
+    fn nudging_steps_to_round_values_and_stops_at_limits() {
+        // Points 1 and 2 are one degree apart, so neither can move toward the other.
+        let start = [(1.0, 500), (41.0, 1234), (42.0, 1500), (124.5, 2700)];
+        for (index, up, expected) in [
+            (0, false, (1.0, 500)),
+            (0, true, (2.0, 550)),
+            (1, false, (40.0, 1200)),
+            (1, true, (41.0, 1250)),
+            (2, false, (42.0, 1450)),
+            (3, true, (125.0, 2700)),
+            (3, false, (124.0, 2650)),
+        ] {
+            let mut points = start;
+            Graph::nudge_temperature(&mut points, index, up);
+            Graph::nudge_speed(&mut points, index, up);
+            assert_eq!(points[index], expected);
+        }
+    }
+
+    #[test]
     fn any_sequence_of_edits_still_saves_and_loads() {
         // A fixed multiplicative generator; the sequence is identical on every run.
         let mut state = 0x2545_f491_4f6c_dd1d_u64;
@@ -334,6 +444,12 @@ mod tests {
             let (x, y) = (next(560.0) - 20.0, next(360.0) - 20.0);
             if step % 3 == 0 && points.len() < 12 {
                 graph.insert(&mut points, x, y);
+            } else if step % 50 == 0 && points.len() < 20 {
+                Graph::split(&mut points);
+            } else if step % 7 == 0 {
+                let index = next(points.len() as f32) as usize % points.len();
+                Graph::nudge_temperature(&mut points, index, step % 2 == 0);
+                Graph::nudge_speed(&mut points, index, step % 4 < 2);
             } else {
                 let index = next(points.len() as f32) as usize % points.len();
                 graph.drag(&mut points, index, x, y);

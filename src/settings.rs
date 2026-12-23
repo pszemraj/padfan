@@ -140,37 +140,75 @@ pub(crate) fn parse_points(text: &str) -> Result<Vec<Point>, String> {
     {
         let (temp, rpm) = item
             .split_once(':')
-            .ok_or("use temperature:RPM, one point per line")?;
-        let temp = temp
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| "temperature must be a number")?;
-        const RPM_RANGE: &str = "RPM must be between 500 and 2700; fan-off is not supported";
-        let rpm = rpm
-            .trim()
-            .parse::<u16>()
-            .map_err(|error| match error.kind() {
-                IntErrorKind::PosOverflow => RPM_RANGE,
-                _ => "RPM must be a whole number",
-            })?;
-        if !temp.is_finite() || !(1.0..=125.0).contains(&temp) {
-            return Err("temperatures must be between 1 and 125 °C".into());
-        }
-        if !(500..=2700).contains(&rpm) {
-            return Err(RPM_RANGE.into());
-        }
-        if points.last().is_some_and(|&(previous, _)| temp <= previous) {
-            return Err("temperatures must be in increasing order".into());
-        }
-        points.push((temp, rpm));
+            .ok_or("use temperature:RPM pairs, such as 40:1000,90:2200")?;
+        points.push((parse_temperature(temp)?, parse_rpm(rpm)?));
     }
     if points.len() < 2 {
         return Err("enter at least two temperature:RPM points".into());
     }
+    if out_of_order(&points).is_some() {
+        return Err(ORDER.into());
+    }
     Ok(points)
 }
 
-/// Formats `points` for the Custom editor.
+/// Explains why a curve whose temperatures do not increase is rejected.
+pub(crate) const ORDER: &str = "temperatures must be in increasing order";
+
+/// Finds the first point whose temperature does not exceed the one before it.
+///
+/// # Returns
+///
+/// That point's index, or `None` if every temperature increases.
+pub(crate) fn out_of_order(points: &[Point]) -> Option<usize> {
+    points
+        .windows(2)
+        .position(|pair| pair[1].0 <= pair[0].0)
+        .map(|index| index + 1)
+}
+
+/// Parses one control-point temperature, ignoring surrounding whitespace.
+///
+/// # Returns
+///
+/// A finite temperature in `1..=125` degrees Celsius.
+///
+/// # Errors
+///
+/// Returns an explanation if `text` is not a number or is out of range.
+pub(crate) fn parse_temperature(text: &str) -> Result<f64, &'static str> {
+    let celsius: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| "temperature must be a number")?;
+    // NaN and infinities are outside this range too.
+    if (1.0..=125.0).contains(&celsius) {
+        Ok(celsius)
+    } else {
+        Err("temperatures must be between 1 and 125 °C")
+    }
+}
+
+/// Parses one control-point speed, ignoring surrounding whitespace.
+///
+/// # Returns
+///
+/// A speed in `500..=2700` RPM.
+///
+/// # Errors
+///
+/// Returns an explanation if `text` is not a whole number or is out of range.
+pub(crate) fn parse_rpm(text: &str) -> Result<u16, &'static str> {
+    const RANGE: &str = "RPM must be between 500 and 2700; fan-off is not supported";
+    match text.trim().parse() {
+        Ok(rpm @ 500..=2700) => Ok(rpm),
+        Ok(_) => Err(RANGE),
+        Err(error) if *error.kind() == IntErrorKind::PosOverflow => Err(RANGE),
+        Err(_) => Err("RPM must be a whole number"),
+    }
+}
+
+/// Formats `points` for the settings file and command line.
 ///
 /// # Returns
 ///
