@@ -37,8 +37,8 @@ Get-Process padfan -ErrorAction SilentlyContinue
 The second line prints nothing once padfan has exited.
 
 Control, inspection and tests refuse to start while another padfan instance owns
-the pad. Known Synapse, FanControl, OpenBlade and R-Helper processes are also
-refused; the running controller exits if one appears. This is process-name
+the pad. Known Synapse (3 and 4), FanControl, OpenBlade and R-Helper processes are
+also refused; the running controller exits if one appears. This is process-name
 detection, not a device ownership lock shared with those applications.
 
 ## Command reference
@@ -76,35 +76,30 @@ selection until stopped.
 Custom starts as an independent copy of Medium. Choose **Edit custom curve…**
 from the tray panel or menu to open the editor:
 
-![Curve editor with a graph of five points beside their typed values](assets/custom-curve.png)
+![Curve editor with a graph of five points beside a table of their temperatures and speeds](assets/custom-curve.png)
 
-| Action | On the graph |
-| --- | --- |
-| Move a point | Drag it. It snaps to 1°C and 50 RPM and stops at its neighbours. |
-| Add a point | Double-click an empty spot. |
-| Remove a point | Right-click it, or select it and press Delete. |
+| Action | On the graph | In the table |
+| --- | --- | --- |
+| Change a point | Drag it. It snaps to 1°C and 50 RPM and stops at its neighbours. | Type a value, or press Up or Down to step by 1°C or 50 RPM. |
+| Add a point | Double-click an empty spot. | **Add point** splits the widest gap between temperatures. |
+| Remove a point | Right-click it, or select it and press Delete. | Choose × on its row. |
 
-The graph and the typed values stay in step. Type one `temperature:RPM` point per
-line for exact values, including fractional temperatures or points outside the
-graph's usual 30–110°C range:
+The graph and table stay in step, and the selected point is highlighted in both. The
+table accepts fractional temperatures and points outside the graph's usual 30–110°C
+range. It shows nine points at a time; scroll or press Tab to reach the rest.
 
-```text
-40:1000
-90:2200
-100:2200
-```
-
-Enter at least two points with increasing temperatures from 1–125°C and RPM from
-500–2700. The editor explains invalid values as you type and enables **Save** once
-they are fixed. **Save** stores the points, selects Custom and applies it in the
-running app. **Cancel**, Esc or closing the editor discards unsaved changes.
-Ctrl+A selects all typed points.
+A curve needs at least two points, with increasing temperatures from 1–125°C and
+speeds from 500–2700 RPM. The editor outlines and explains an invalid value as you
+type and enables **Save** once it is fixed. **Save** or Enter stores the points,
+selects Custom and applies it in the running app. **Cancel**, Esc or closing the
+editor discards unsaved changes.
 
 Interpolation and rounding work the same as the built-in curves. Missing CPU
 readings continue to hold the last good demand, including during mode changes.
 
 The remembered mode and Custom points are saved in
-`%APPDATA%\padfan\settings.txt`. This is a small editable text file:
+`%APPDATA%\padfan\settings.txt`. This is a small editable text file, with each point
+written as `temperature:RPM`:
 
 ```text
 mode=custom
@@ -191,5 +186,5 @@ Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) '
 ```
 
 Settings remain in `%APPDATA%\padfan\settings.txt` unless you delete them too.
-Installation adds no service and leaves the existing Razer tasks, services and
-drivers unchanged.
+Installing and removing padfan adds no service or driver and leaves any Razer or ASUS
+software unchanged.
