@@ -1,7 +1,8 @@
 # <img src="docs/assets/icon.svg" alt="" width="36" align="top"> padfan
 
-A Windows tray app that adjusts a Razer Laptop Cooling Pad's fan speed from CPU
-temperature. G-Helper can keep running.
+A small Windows tray app that sets the fan speed of a Razer Laptop Cooling Pad from
+your laptop's CPU temperature, without running Razer Synapse. It currently supports
+ASUS laptops: [check whether yours will work](#will-it-work-on-my-laptop).
 
 ![The padfan curve editor and tray panel, both showing the same custom fan curve](docs/assets/hero.png)
 
@@ -9,35 +10,60 @@ temperature. G-Helper can keep running.
   and active curve. A warning badge appears if the pad or temperature sensor stops
   responding.
 - **Pick a curve.** Quiet, Medium, Aggressive, or your own.
-- **Shape your own.** Drag points on a graph or type exact values.
+- **Shape your own.** Drag points on a graph or edit their exact values.
 - **Set and forget.** padfan remembers your choice and can start when you sign in.
 
-Tested on the ASUS ROG Zephyrus G14 GA403UI / Ryzen 9 8945HS with the Razer Laptop
-Cooling Pad (`1532:0F43`). See [hardware support and behavior](docs/hardware.md)
-before using another setup.
+## Will it work on my laptop?
+
+You need 64-bit Windows, the Razer Laptop Cooling Pad (USB ID `1532:0F43`) and an
+ASUS laptop that reports its CPU temperature through ASUS's driver. Nothing in
+padfan depends on a particular model or CPU brand, but it has only been tested on
+one laptop.
+
+| Setup | Status |
+| --- | --- |
+| ASUS ROG Zephyrus G14 GA403UI (Ryzen 9 8945HS), Windows 11 | Tested |
+| Other ASUS laptops | Should work, unless the model doesn't report its CPU temperature. [Some don't.](docs/hardware.md#compatibility) |
+| ASUS laptops that never had Razer software installed | Probably works; not tested |
+| Laptops from other brands | Not supported: padfan can't read their CPU temperature |
+| Other cooling pads | Not supported |
+
+Most ASUS laptops already have the driver. To check, open Device Manager and look
+under **System devices** for **ASUS System Control Interface**. If it's missing,
+follow [ASUS's download instructions](https://www.asus.com/support/faq/1039718/).
 
 ## Download and first use
 
-Requires Windows x64 and the existing ASUS System Control Interface driver.
-Keep the installed Razer drivers; operation after complete Razer removal has
-not been established.
+1. Close Razer Synapse and any other app that controls the pad. padfan won't run
+   alongside Synapse, FanControl, OpenBlade or R-Helper.
+2. Download the [Windows x64 ZIP](https://github.com/pszemraj/padfan/releases/latest/download/padfan-windows-x86_64.zip),
+   extract it and open `padfan.exe`. It isn't code-signed, so Windows may show a
+   warning; **More info**, then **Run anyway** continues.
+3. Find the fan icon in the notification area. There is no main window. Look under
+   **Show hidden icons** if you don't see it, and drag it onto the taskbar to keep
+   it visible.
+4. Click the icon. A CPU temperature and fan target mean padfan is working. If you
+   see a warning instead, look it up under
+   [status messages](docs/hardware.md#status-messages).
 
-Close Synapse and other external pad controllers. If padfan is already running,
-choose **Quit** before inspecting or launching another controller. padfan keeps
-the pad's lighting off; quitting leaves the last fan demand in place.
+The first launch uses **Aggressive**, which runs the fan at up to 2700 RPM. Pick a
+quieter mode from the same panel.
 
-Download the [Windows x64 ZIP](https://github.com/pszemraj/padfan/releases/latest/download/padfan-windows-x86_64.zip),
-extract it and open `padfan.exe`. Rust is only needed to build from source.
+Before you rely on it, know that:
 
-padfan opens as a fan icon in the notification area, with no main window. Look
-under **Show hidden icons** if Windows puts it in the overflow; drag it onto the
-taskbar to keep it visible.
+- **The pad's lights stay off.** padfan turns them off while it runs, and there is
+  no setting to change that.
+- **Quitting doesn't stop the fan.** It stays at its last speed. Press the pad's fan
+  button to change the speed, or hold it for three seconds to stop the fan
+  ([Razer's guide](https://dl.razerzone.com/master-guides/RazerSynapse4/LaptopCoolingPad-00003907-en.pdf)).
+- **Your laptop's own settings aren't touched.** padfan only reads the CPU
+  temperature, so it can run alongside G-Helper.
 
 ### Build from source
 
-Building requires Git, Rust with the MSVC toolchain and C++ build tools.
-From PowerShell in the directory where you want the checkout (skip `git clone`
-and `cd` if you already have it):
+Building requires Git, Rust with the MSVC toolchain and C++ build tools. Choose
+**Quit** first if padfan is already running. From PowerShell in the directory where
+you want the checkout (skip `git clone` and `cd` if you already have it):
 
 ```powershell
 git clone https://github.com/pszemraj/padfan.git
@@ -59,9 +85,8 @@ Start-Process -FilePath $exe
 **Click** the fan icon for the panel shown above. **Right-click** it for a menu
 with the same choices.
 
-The first launch uses Aggressive. Mode changes apply at the next one-second
-sample, and your selection is remembered for the next launch. **Quit** stops
-control without commanding fan-off.
+Mode changes apply within about a second, and your selection is remembered for the
+next launch. **Quit** stops control and leaves the fan at its last speed.
 
 Both follow the Windows light or dark app theme. The panel also works from the
 keyboard: arrow keys or Tab to move, Enter to choose, Esc to close.
@@ -79,12 +104,11 @@ keyboard: arrow keys or Tab to move, Enter to choose, Esc to close.
 | Aggressive | Reaches 2700 RPM at 80°C. |
 | Custom | Your own curve; starts as a copy of Medium. |
 
-Choose **Edit custom curve…** to change Custom. Drag a point to move it,
-double-click to add one and right-click to remove one, or type `temperature:RPM`
-values beside the graph. **Save** selects Custom and applies the curve;
-**Cancel** discards changes. The [configuration
-reference](docs/reference.md#custom-curve) covers point syntax, limits and the
-settings file.
+Choose **Edit custom curve…** to change Custom. Drag points on the graph, or edit
+their °C and RPM values in the table beside it. **Save** selects Custom and applies
+the curve; **Cancel** discards changes. The [configuration
+reference](docs/reference.md#custom-curve) covers every editing shortcut, the limits
+and the settings file.
 
 ## Install for your user
 
@@ -109,8 +133,8 @@ or to [update, disable startup or uninstall](docs/reference.md#updating-and-remo
 
 - [Command and configuration reference](docs/reference.md): foreground control,
   stop commands, flags, curve points and settings.
-- [Hardware and protocol notes](docs/hardware.md): sensor behavior, status
-  messages, lighting, reconnection, compatibility and protocol sources.
+- [Hardware and protocol notes](docs/hardware.md): compatibility, status messages,
+  sensor behavior, lighting, reconnection and protocol sources.
 - [Development and testing](docs/testing.md): build checks, the reversible
   physical test, validation records and unverified hardware workflows.
 
