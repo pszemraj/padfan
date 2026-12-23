@@ -31,27 +31,9 @@ fn tooltip(mode: Curve) -> String {
 }
 
 fn icon() -> io::Result<Icon> {
-    const SIZE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let x = f64::from(x) - 15.5;
-            let y = f64::from(y) - 15.5;
-            let radius = x.hypot(y);
-            let angle = (y.atan2(x) + 0.07 * radius).rem_euclid(std::f64::consts::TAU / 3.0);
-            let color = if radius > 15.0 {
-                [0, 0, 0, 0]
-            } else if radius >= 13.5 {
-                [85, 170, 196, 255]
-            } else if radius < 3.5 || (radius < 12.0 && angle < 0.9) {
-                [225, 250, 250, 255]
-            } else {
-                [26, 66, 90, 255]
-            };
-            rgba.extend_from_slice(&color);
-        }
-    }
-    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|error| io::Error::other(error.to_string()))
+    const SIZE: u32 = 64;
+    Icon::from_rgba(crate::icon::rgba(SIZE), SIZE, SIZE)
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn show_error(error: &str) {
