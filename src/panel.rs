@@ -15,8 +15,8 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_ESCAPE, VK_LBUTTON,
+    VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -24,7 +24,7 @@ use crate::curve::{Curve, Point};
 use crate::graph::{Graph, Mark};
 use crate::hardware::wide;
 use crate::paint::{Align, Area, Canvas, Style, repaint};
-use crate::status::Status;
+use crate::status::{Fault, Status};
 use crate::theme;
 
 const CLASS: &str = "padfan-panel";
@@ -34,6 +34,7 @@ const GRAPH: Area = Area::new(16.0, 88.0, WIDTH - 32.0, 164.0);
 const MODES_TOP: f32 = 264.0;
 const ROWS_TOP: f32 = 316.0;
 const ROW: f32 = 34.0;
+const LEAVE_TIMER: usize = 1;
 
 /// Something the user can choose from the panel or the tray menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,8 +109,45 @@ fn hide(window: HWND) {
     with(|state| state.hidden_at = Some(Instant::now()));
     // The first ShowWindow call can apply the launcher's window state instead.
     let flags = SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-    // SAFETY: the panel window belongs to this thread.
-    unsafe { SetWindowPos(window, null_mut(), 0, 0, 0, 0, flags) };
+    // SAFETY: the panel window belongs to this thread; its timer may not be running.
+    unsafe {
+        KillTimer(window, LEAVE_TIMER);
+        SetWindowPos(window, null_mut(), 0, 0, 0, 0, flags);
+    }
+}
+
+/// Closes the panel after it loses focus, unless a screen-capture overlay took over.
+///
+/// Capture tools cover the screen with a topmost window, then look for the windows
+/// beneath it. They need the panel to stay open until their overlay is gone.
+fn leave(window: HWND) {
+    // SAFETY: the panel belongs to this thread, the rectangles are writable, and
+    // Windows tolerates a foreground window that closes during these calls.
+    let covered = unsafe {
+        let front = GetForegroundWindow();
+        if front == window {
+            KillTimer(window, LEAVE_TIMER);
+            return;
+        }
+        let (mut panel, mut cover) = (RECT::default(), RECT::default());
+        GetWindowRect(window, &mut panel);
+        GetWindowRect(front, &mut cover);
+        GetWindowLongW(front, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+            && cover.left <= panel.left
+            && cover.top <= panel.top
+            && cover.right >= panel.right
+            && cover.bottom >= panel.bottom
+    };
+    if !covered {
+        hide(window);
+    }
+}
+
+fn mouse_pressed() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .into_iter()
+        // SAFETY: this reads the current state of a valid key code.
+        .any(|button| unsafe { GetAsyncKeyState(i32::from(button)) } < 0)
 }
 
 fn choose(window: HWND, index: usize) {
@@ -154,7 +192,12 @@ fn draw(
         color,
         align,
     };
-    if let Some((_, detail)) = &view.status.fault {
+    if let Some((fault, detail)) = &view.status.fault {
+        // The headline already says that the pad was not found.
+        let detail = match fault {
+            Fault::PadMissing => "Check its USB connection.",
+            Fault::Pad | Fault::Sensor => detail,
+        };
         canvas.circle(28.0, 33.0, 9.0, palette.warning);
         canvas.text(
             "!",
@@ -298,7 +341,15 @@ unsafe extern "system" fn procedure(
     match message {
         WM_PAINT => paint(window),
         WM_ERASEBKGND => return 1,
-        WM_ACTIVATE if wparam & 0xffff == WA_INACTIVE as usize => hide(window),
+        WM_ACTIVATE if wparam & 0xffff == WA_INACTIVE as usize => {
+            // A click elsewhere closes the panel at once. Otherwise wait for the next
+            // window to settle: capture overlays start tiny and then grow.
+            // SAFETY: the timer belongs to this live window and needs no callback.
+            if mouse_pressed() || unsafe { SetTimer(window, LEAVE_TIMER, 200, None) } == 0 {
+                hide(window);
+            }
+        }
+        WM_TIMER if wparam == LEAVE_TIMER => leave(window),
         // Placement already chose the size for the destination monitor.
         WM_DPICHANGED => {}
         WM_MOUSEMOVE => {
