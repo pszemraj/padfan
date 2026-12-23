@@ -15,16 +15,23 @@ before using another setup.
 
 Licensed under the [MIT License](LICENSE).
 
-## Build and first use
+## Download and first use
 
-Requires Windows, Git, Rust with the MSVC toolchain and C++ build tools, and the
-existing ASUS System Control Interface driver. Keep the installed Razer drivers;
-operation after complete Razer removal has not been established.
+Requires Windows x64, the [Visual C++ v14 x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe)
+and the existing ASUS System Control Interface driver.
+Keep the installed Razer drivers; operation after complete Razer removal has
+not been established.
 
 Close Synapse and other external pad controllers. If padfan is already running,
 choose **Quit** before inspecting or launching another controller. padfan keeps
 the pad's lighting off; quitting leaves the last fan demand in place.
 
+Download the [Windows x64 ZIP](https://github.com/pszemraj/padfan/releases/latest/download/padfan-windows-x86_64.zip),
+extract it and open `padfan.exe`. Rust is only needed to build from source.
+
+### Build from source
+
+Building requires Git, Rust with the MSVC toolchain and C++ build tools.
 From PowerShell in the directory where you want the checkout (skip `git clone`
 and `cd` if you already have it):
 
@@ -65,14 +72,15 @@ settings file.
 
 ## Install for your user
 
-After building, choose **Quit** if padfan is running. From PowerShell in the
-checkout, install the executable to a stable per-user location:
+Choose **Quit** if padfan is running. Open PowerShell in the folder containing
+`padfan.exe`; for a source build, run `cd .\target\release` from the checkout
+first. Copy the executable to a stable per-user location:
 
 ```powershell
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\padfan'
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 $exe = Join-Path $installDir 'padfan.exe'
-Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
+Copy-Item -LiteralPath .\padfan.exe -Destination $exe -Force
 Start-Process -FilePath $exe -WindowStyle Hidden
 ```
 
