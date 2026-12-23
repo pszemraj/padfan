@@ -3,7 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::curve::Demand;
+use crate::curve::{Curve, Demand};
 use crate::hardware::{Cpu, Pad};
 use crate::session::{self, ResumeNotification, Session};
 
@@ -19,20 +19,28 @@ pub(crate) fn inspect() -> io::Result<()> {
     Ok(())
 }
 
-/// Controls until stopped; `quiet` suppresses status output. Device loss is retried
-/// each second, and unavailable temperatures retain demand. Returns process
-/// ownership, stop-event or competing-controller errors.
-pub(crate) fn run(quiet: bool) -> io::Result<()> {
+/// Controls with `curve` until stopped; `quiet` suppresses status output.
+/// Device loss is retried each second; unavailable temperatures retain demand.
+/// Returns process ownership, stop-event or competing-controller errors.
+pub(crate) fn run(curve: Curve, quiet: bool) -> io::Result<()> {
     let session = Session::acquire()?;
-    control_loop(&session, quiet, None)
+    control_loop(&session, curve, quiet, None)
 }
 
 // The physical test uses a deadline and forbids commands below its starting RPM.
-fn control_loop(session: &Session, quiet: bool, test: Option<(Instant, u16)>) -> io::Result<()> {
+fn control_loop(
+    session: &Session,
+    curve: Curve,
+    quiet: bool,
+    test: Option<(Instant, u16)>,
+) -> io::Result<()> {
     let resume = ResumeNotification::listen()?;
     let mut cpu = None;
     let mut pad: Option<Pad> = None;
-    let mut demand = Demand::default();
+    let mut demand = Demand::new(curve);
+    if !quiet {
+        println!("Curve: {}", curve.name());
+    }
     let mut last_error = String::new();
     let mut tested_demand = false;
     while !session.stopped(0)? && test.is_none_or(|(deadline, _)| Instant::now() < deadline) {
@@ -172,10 +180,10 @@ impl Drop for Restore {
     }
 }
 
-/// Briefly increases stable starting RPM, then restores through a fresh handle.
+/// Briefly increases stable RPM, exercises `curve`, then restores on a fresh handle.
 /// Never exceeds 2700 or commands below the start. Returns device/protocol errors,
 /// settling/restore failures, or an error if saved presets/brightness changed.
-pub(crate) fn hardware_test() -> io::Result<()> {
+pub(crate) fn hardware_test(curve: Curve) -> io::Result<()> {
     let session = Session::acquire()?;
     let cpu = Cpu::open()?;
     let mut pad = Pad::open()?;
@@ -206,6 +214,7 @@ pub(crate) fn hardware_test() -> io::Result<()> {
         println!("Exercising the temperature control loop for three seconds");
         control_loop(
             &session,
+            curve,
             false,
             Some((Instant::now() + Duration::from_secs(3), starting)),
         )?;

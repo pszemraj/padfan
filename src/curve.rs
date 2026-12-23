@@ -1,27 +1,84 @@
-//! Fixed Performance curve and last-good-demand tracking.
+//! Fan curve presets and last-good-demand tracking.
 
-/// Interpolates finite degrees Celsius, clamps, and rounds to 50 RPM.
-/// Returns 1000..=2700 RPM.
-pub(crate) fn rpm(celsius: f64) -> u16 {
-    let raw = if celsius <= 55.0 {
-        1000.0 + (celsius.clamp(40.0, 55.0) - 40.0) * 1000.0 / 15.0
-    } else {
-        2000.0 + (celsius.clamp(55.0, 80.0) - 55.0) * 700.0 / 25.0
-    };
-    (raw / 50.0).round() as u16 * 50
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Curve {
+    Quiet,
+    Medium,
+    Aggressive,
 }
 
-#[derive(Default)]
+impl Curve {
+    pub(crate) const ALL: [Self; 3] = [Self::Quiet, Self::Medium, Self::Aggressive];
+
+    /// Returns the command-line name of this preset.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Quiet => "quiet",
+            Self::Medium => "medium",
+            Self::Aggressive => "aggressive",
+        }
+    }
+
+    /// Returns the preset's (degrees Celsius, RPM) control points.
+    pub(crate) fn points(self) -> &'static [(f64, u16)] {
+        match self {
+            Self::Quiet => &[
+                (40.0, 500),
+                (50.0, 500),
+                (85.0, 1000),
+                (90.0, 1951),
+                (100.0, 2569),
+            ],
+            Self::Medium => &[(40.0, 1000), (90.0, 2200), (100.0, 2200)],
+            Self::Aggressive => &[(40.0, 1000), (55.0, 2000), (80.0, 2700), (100.0, 2700)],
+        }
+    }
+
+    /// Interpolates finite degrees Celsius, clamps, and rounds to 50 RPM.
+    /// Returns 500..=2700 RPM. Saved points are rounded after interpolation.
+    pub(crate) fn rpm(self, celsius: f64) -> u16 {
+        let points = self.points();
+        let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
+        let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
+        let (low_temp, low_rpm) = segment[0];
+        let (high_temp, high_rpm) = segment[1];
+        let raw = f64::from(low_rpm)
+            + (celsius - low_temp) * f64::from(high_rpm - low_rpm) / (high_temp - low_temp);
+        (raw / 50.0).round() as u16 * 50
+    }
+}
+
+impl std::str::FromStr for Curve {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|curve| curve.name() == value)
+            .ok_or_else(|| format!("unknown curve '{value}'; choose quiet, medium or aggressive"))
+    }
+}
+
 pub(crate) struct Demand {
+    curve: Curve,
     last_good: Option<u16>,
     applied: Option<u16>,
 }
 
 impl Demand {
+    /// Starts demand tracking for `curve`, with no temperature or applied demand yet.
+    pub(crate) fn new(curve: Curve) -> Self {
+        Self {
+            curve,
+            last_good: None,
+            applied: None,
+        }
+    }
+
     /// Accepts a valid ASUS reading; unavailable/invalid readings retain demand.
     pub(crate) fn sample(&mut self, celsius: Option<i32>) {
         if let Some(value) = celsius.filter(|value| (1..=125).contains(value)) {
-            self.last_good = Some(rpm(f64::from(value)));
+            self.last_good = Some(self.curve.rpm(f64::from(value)));
         }
     }
 
@@ -60,18 +117,20 @@ mod tests {
             (40.375, 1050),
             (40.376, 1050),
         ] {
-            assert_eq!(rpm(temp), expected, "{temp} C");
+            assert_eq!(Curve::Aggressive.rpm(temp), expected, "{temp} C");
         }
         for temp in 1..=125 {
-            let value = rpm(f64::from(temp));
-            assert!((1000..=2700).contains(&value));
-            assert_eq!(value % 50, 0);
+            for curve in Curve::ALL {
+                let value = curve.rpm(f64::from(temp));
+                assert!((500..=2700).contains(&value));
+                assert_eq!(value % 50, 0);
+            }
         }
     }
 
     #[test]
     fn missing_temperature_never_becomes_a_cold_demand() {
-        let mut demand = Demand::default();
+        let mut demand = Demand::new(Curve::Aggressive);
         for sample in [None, Some(0), Some(-1), Some(126), Some(i32::MAX)] {
             demand.sample(sample);
             assert_eq!(demand.pending(), None);
@@ -90,5 +149,37 @@ mod tests {
         assert_eq!(demand.pending(), None);
         demand.sample(Some(55));
         assert_eq!(demand.pending(), Some(2000));
+    }
+
+    #[test]
+    fn quiet_delays_final_ramp_until_above_ninety() {
+        assert_eq!(Curve::Quiet.rpm(40.0), 500);
+        assert_eq!(Curve::Quiet.rpm(50.0), 500);
+        assert_eq!(Curve::Quiet.rpm(85.0), 1000);
+        assert_eq!(Curve::Quiet.rpm(90.0), 1950);
+        assert_eq!(Curve::Quiet.rpm(92.0), 2050);
+        assert_eq!(Curve::Quiet.rpm(95.0), 2250);
+        assert_eq!(Curve::Quiet.rpm(100.0), 2550);
+        for temp in 1..=125 {
+            let temp = f64::from(temp);
+            if temp <= 90.0 {
+                assert!(Curve::Quiet.rpm(temp) <= Curve::Medium.rpm(temp));
+            }
+            assert!(Curve::Quiet.rpm(temp) <= Curve::Aggressive.rpm(temp));
+            assert!(Curve::Medium.rpm(temp) <= Curve::Aggressive.rpm(temp));
+        }
+    }
+
+    #[test]
+    fn selected_curve_survives_missing_samples_and_reconnection() {
+        let mut demand = Demand::new(Curve::Quiet);
+        demand.sample(Some(90));
+        assert_eq!(demand.pending(), Some(1950));
+        demand.acknowledge(1950);
+        demand.sample(None);
+        demand.reconnect();
+        assert_eq!(demand.pending(), Some(1950));
+        assert_eq!(Curve::Medium.rpm(90.0), 2200);
+        assert_eq!(Curve::Medium.rpm(100.0), 2200);
     }
 }

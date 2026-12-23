@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod cli;
 #[cfg(windows)]
 mod controller;
 #[cfg(any(windows, test))]
@@ -14,29 +16,33 @@ mod session;
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let quiet = args.iter().any(|arg| arg == "--quiet");
+    let command = match cli::parse(&args) {
+        Ok(command) => command,
+        Err(error) => {
+            session::console(false);
+            eprintln!("padfan: {error}\nUse padfan --help for usage.");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let quiet = matches!(command, cli::Command::Run { quiet: true, .. });
     session::console(quiet);
-    let result = match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] | ["run"] => controller::run(false),
-        ["run", "--quiet"] => controller::run(true),
-        ["inspect"] => controller::inspect(),
-        ["test"] => controller::hardware_test(),
-        ["stop"] => session::stop(),
-        ["--help"] | ["-h"] => {
-            println!(
-                "padfan run [--quiet]  Control the external pad from ASUS CPU temperature\npadfan inspect        Read temperature, feedback, brightness and presets\npadfan test           Brief reversible increase, then restore starting RPM\npadfan stop           Stop this session's controller; retain last demand"
-            );
+    let result = match command {
+        cli::Command::Run { curve, quiet } => controller::run(curve, quiet),
+        cli::Command::Inspect => controller::inspect(),
+        cli::Command::Test { curve } => controller::hardware_test(curve),
+        cli::Command::Stop => session::stop(),
+        cli::Command::Help(help) => {
+            println!("{help}");
             Ok(())
         }
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "use padfan --help",
-        )),
+        cli::Command::Version => {
+            println!("padfan {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        cli::Command::Curves { temperature } => {
+            cli::print_curves(temperature);
+            Ok(())
+        }
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
