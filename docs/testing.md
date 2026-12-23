@@ -82,6 +82,8 @@ isolated settings file, with live temperature and pad control.
 | Start at sign-in | Run entry and Startup shortcut were correct after each change, with and without an existing shortcut, and after restart. No combination registered two launches. |
 | Missing tray icon | With the icon removed from the shell, padfan kept running and restored it when the taskbar was announced again. |
 | Appearance | Dark and light themes at 200% scaling; dark at 96 DPI through a Windows compatibility layer. |
+| Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU matched 0.1.0 at 1.6% of one core. |
+| Launch styles | The panel stayed hidden at startup and opened normally from both a regular and a hidden launch. |
 | Dependencies | The executable no longer imports `VCRUNTIME140.dll` or the Universal C Runtime. |
 
 ### 0.1.0 (2026-12-23)
