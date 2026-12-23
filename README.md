@@ -1,8 +1,10 @@
 # <img src="docs/assets/icon.svg" alt="" width="36" align="top"> padfan
 
-A small Windows tray app that sets the fan speed of a Razer Laptop Cooling Pad from
-your laptop's CPU temperature, without running Razer Synapse. It currently supports
-ASUS laptops: [check whether yours will work](#will-it-work-on-my-laptop).
+A small Windows tray app for the
+[Razer Laptop Cooling Pad](https://www.razer.com/gaming-pc-accessories/razer-laptop-cooling-pad).
+It sets the pad's fan speed from your laptop's CPU temperature, without running Razer
+Synapse. It currently supports ASUS laptops:
+[check whether yours will work](#will-it-work-on-my-laptop).
 
 ![The padfan curve editor and tray panel, both showing the same custom fan curve](docs/assets/hero.png)
 
@@ -15,8 +17,10 @@ ASUS laptops: [check whether yours will work](#will-it-work-on-my-laptop).
 
 ## Will it work on my laptop?
 
-You need 64-bit Windows, the Razer Laptop Cooling Pad (USB ID `1532:0F43`) and an
-ASUS laptop that reports its CPU temperature through ASUS's driver. Nothing in
+You need 64-bit Windows, the
+[Razer Laptop Cooling Pad](https://www.razer.com/gaming-pc-accessories/razer-laptop-cooling-pad)
+(USB ID `1532:0F43`) and an ASUS laptop that reports its CPU temperature through
+ASUS's driver. Nothing in
 padfan depends on a particular model or CPU brand, but it has only been tested on
 one laptop.
 
@@ -25,7 +29,7 @@ one laptop.
 | ASUS ROG Zephyrus G14 GA403UI (Ryzen 9 8945HS), Windows 11 | Tested |
 | Other ASUS laptops | Should work, unless the model doesn't report its CPU temperature. [Some don't.](docs/hardware.md#compatibility) |
 | ASUS laptops that never had Razer software installed | Probably works; not tested |
-| Laptops from other brands | Not supported: padfan can't read their CPU temperature |
+| Laptops from other brands | Not yet: padfan can't read their CPU temperature ([planned](https://github.com/pszemraj/padfan/issues/1)) |
 | Other cooling pads | Not supported |
 
 Most ASUS laptops already have the driver. To check, open Device Manager and look
@@ -58,6 +62,19 @@ Before you rely on it, know that:
   ([Razer's guide](https://dl.razerzone.com/master-guides/RazerSynapse4/LaptopCoolingPad-00003907-en.pdf)).
 - **Your laptop's own settings aren't touched.** padfan only reads the CPU
   temperature, so it can run alongside G-Helper.
+
+### Let a coding agent set it up
+
+An agent that can run PowerShell on your laptop can check compatibility, install
+padfan and configure it for you. Give it this prompt:
+
+```text
+Set up padfan on this laptop. Follow the instructions at
+https://raw.githubusercontent.com/pszemraj/padfan/main/.claude/skills/setup-padfan/SKILL.md
+```
+
+It will ask before installing anything. In Claude Code, you can also run
+`/setup-padfan` from a checkout of this repository.
 
 ### Build from source
 

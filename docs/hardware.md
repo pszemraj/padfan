@@ -13,7 +13,8 @@ laptops that answer should work. Some models don't report it
 ([example](https://github.com/seerge/g-helper/issues/5794)). G-Helper then tries a
 Windows thermal zone instead; padfan has no such fallback, so a temperature shown in
 G-Helper doesn't guarantee one in padfan. Laptops from other brands have no ASUS
-driver to ask.
+driver to ask; [issue 1](https://github.com/pszemraj/padfan/issues/1) covers
+supporting them.
 
 **Cooling pad.** padfan controls only the Razer Laptop Cooling Pad with USB ID
 `1532:0F43`, through the HID driver built into Windows. Tests so far were on a
