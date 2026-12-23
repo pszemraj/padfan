@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::curve::{Curve, Point};
 
+/// The remembered tray profile and editable Custom curve.
+///
+/// The default is Aggressive with Custom initialized to Medium's points.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) mode: Curve,
@@ -21,8 +24,16 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Loads settings from `path`, returning defaults when the file is absent.
-    /// Returns file errors or InvalidData for malformed mode/curve values.
+    /// Loads settings from `path`, applying defaults to keys absent from the file.
+    ///
+    /// # Returns
+    ///
+    /// The loaded settings, or the default settings if the file is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns file read errors or [`io::ErrorKind::InvalidData`] for invalid UTF-8,
+    /// unrecognized keys, or malformed mode and curve values.
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -43,7 +54,15 @@ impl Settings {
     }
 
     /// Saves mode and Custom points to `path`, creating its parent if needed.
-    /// Returns filesystem errors; there are no other saved application settings.
+    /// The Custom points must already be validated by the caller.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` when the settings file has been written.
+    ///
+    /// # Errors
+    ///
+    /// Returns filesystem errors encountered creating the directory or writing the file.
     pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path
             .parent()
@@ -61,7 +80,11 @@ impl Settings {
         )
     }
 
-    /// Returns this user's Custom points or the requested built-in mode's points.
+    /// Retrieves the effective curve for `mode`.
+    ///
+    /// # Returns
+    ///
+    /// An owned copy of the stored Custom points or the requested built-in curve's points.
     pub(crate) fn points(&self, mode: Curve) -> Vec<Point> {
         if mode == Curve::Custom {
             self.custom.clone()
@@ -71,7 +94,15 @@ impl Settings {
     }
 }
 
-/// Returns `%APPDATA%/padfan/settings.txt`, or NotFound when APPDATA is unset.
+/// Resolves the default settings location from the `APPDATA` environment variable.
+///
+/// # Returns
+///
+/// The path `%APPDATA%/padfan/settings.txt`.
+///
+/// # Errors
+///
+/// Returns [`io::ErrorKind::NotFound`] if `APPDATA` is unset.
 pub(crate) fn default_path() -> io::Result<PathBuf> {
     std::env::var_os("APPDATA")
         .map(|root| PathBuf::from(root).join("padfan").join("settings.txt"))
@@ -87,9 +118,18 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// Parses comma-separated or newline-separated `temperature:RPM` pairs.
-/// Requires two or more increasing temperatures in 1..=125 C and RPM in 500..=2700.
-/// Returns an explanation for malformed pairs or values outside those device limits.
+/// Parses comma-separated or newline-separated `temperature:RPM` pairs from `text`,
+/// ignoring empty entries and surrounding whitespace.
+///
+/// # Returns
+///
+/// At least two points with strictly increasing finite temperatures in `1..=125`
+/// degrees Celsius and whole-number RPM values in `500..=2700`.
+///
+/// # Errors
+///
+/// Returns an explanation if a pair is malformed, a value is out of range,
+/// temperatures fail to increase strictly, or fewer than two points are provided.
 pub(crate) fn parse_points(text: &str) -> Result<Vec<Point>, String> {
     let mut points = Vec::new();
     for item in text
@@ -125,7 +165,11 @@ pub(crate) fn parse_points(text: &str) -> Result<Vec<Point>, String> {
     Ok(points)
 }
 
-/// Formats `points` as one temperature:RPM pair per line for the Custom editor.
+/// Formats `points` for the Custom editor.
+///
+/// # Returns
+///
+/// A string containing one `temperature:RPM` pair per line with no trailing newline.
 pub(crate) fn format_points(points: &[Point]) -> String {
     points
         .iter()

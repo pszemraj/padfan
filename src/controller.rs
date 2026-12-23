@@ -9,7 +9,17 @@ use crate::curve::{Curve, Demand, Point};
 use crate::hardware::{Cpu, Pad};
 use crate::session::{self, ResumeNotification, Session};
 
-/// Reads CPU, feedback, brightness and presets without writes. Returns device errors.
+/// Reads and prints CPU temperature, controller feedback, brightness and saved presets.
+/// No fan-demand, brightness or preset-setting commands are sent.
+///
+/// # Returns
+///
+/// `Ok(())` after all readings have been printed.
+///
+/// # Errors
+///
+/// Returns session-ownership errors, Windows device-access errors, or errors from
+/// invalid temperature readings and unexpected HID replies.
 pub(crate) fn inspect() -> io::Result<()> {
     let _session = Session::acquire()?;
     let cpu = Cpu::open()?;
@@ -21,17 +31,56 @@ pub(crate) fn inspect() -> io::Result<()> {
     Ok(())
 }
 
-/// Controls with `curve`'s validated `points` until stopped; `quiet` suppresses output.
+/// Controls the pad from CPU temperature until a stop is requested.
 /// Device loss is retried each second; unavailable temperatures retain demand.
-/// Returns process ownership, stop-event or competing-controller errors.
+///
+/// # Arguments
+///
+/// * `curve` - Profile name used in status messages.
+/// * `points` - Initial curve points meeting [`crate::curve::interpolate`]'s preconditions.
+/// * `quiet` - Whether to suppress status and retry-error output.
+///
+/// # Returns
+///
+/// `Ok(())` after a stop request, leaving the last fan demand in place.
+///
+/// # Errors
+///
+/// Returns session-ownership, resume-registration or stop-event errors, or an
+/// error if a known competing controller appears. Sensor and pad-access errors
+/// during normal sampling are retried rather than returned.
+///
+/// # Panics
+///
+/// Panics if invalid `points` cause interpolation to panic when a valid reading arrives.
 pub(crate) fn run(curve: Curve, points: Vec<Point>, quiet: bool) -> io::Result<()> {
     let session = Session::acquire()?;
     control_loop(&session, curve, points, quiet, None, None)
 }
 
-/// Runs the tray's controller with validated `points` and receives mode/point
-/// updates in this process. Shares `session` with the UI; exits when the sender closes or stop
-/// is signalled. Returns the same device/ownership errors as normal control.
+/// Runs the tray's controller and receives mode changes within the same process.
+///
+/// # Arguments
+///
+/// * `session` - Shared session guard retained by the UI through its cleanup.
+/// * `curve` - Initial profile name.
+/// * `points` - Initial points meeting [`crate::curve::interpolate`]'s preconditions.
+/// * `updates` - Receiver of profile names and validated curve points. Dropping
+///   all senders requests shutdown.
+///
+/// # Returns
+///
+/// `Ok(())` after a stop request or channel disconnection, retaining the last demand.
+///
+/// # Errors
+///
+/// Returns resume-registration or stop-event errors, or an error if a known
+/// competing controller appears. Sensor and pad-access errors are retried.
+///
+/// # Panics
+///
+/// Panics if initial or received points violate interpolation preconditions when
+/// a valid temperature is sampled.
 pub(crate) fn run_updates(
     session: Arc<Session>,
     curve: Curve,
@@ -211,9 +260,29 @@ impl Drop for Restore {
     }
 }
 
-/// Briefly increases RPM, exercises `curve` with validated `points`, then restores.
-/// Never exceeds 2700 or commands below the start. Returns device/protocol errors,
-/// settling/restore failures, or an error if saved presets/brightness changed.
+/// Briefly increases RPM, exercises the selected curve, then restores starting RPM.
+/// Never exceeds 2700 RPM or commands below the stable starting speed.
+///
+/// # Arguments
+///
+/// * `curve` - Profile name used for the short control-loop exercise.
+/// * `points` - Curve points meeting [`crate::curve::interpolate`]'s preconditions.
+///
+/// # Returns
+///
+/// `Ok(())` after the test and reopened-handle verification complete, or when the
+/// test is skipped because no reversible increase is available.
+///
+/// # Errors
+///
+/// Returns session, device or protocol errors, interruption/settling failures,
+/// or an error if the selected curve would command below starting RPM. Also
+/// returns errors when restored RPM, zero brightness or unchanged presets cannot
+/// be confirmed. Restoration is attempted even if the exercise fails.
+///
+/// # Panics
+///
+/// Panics if invalid `points` cause interpolation to panic during the exercise.
 pub(crate) fn hardware_test(curve: Curve, points: Vec<Point>) -> io::Result<()> {
     let session = Session::acquire()?;
     let cpu = Cpu::open()?;

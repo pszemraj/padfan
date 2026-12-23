@@ -78,6 +78,7 @@ unsafe extern "system" fn procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
+/// Owns the native custom-curve window and its controls on the tray thread.
 pub(crate) struct Editor {
     window: HWND,
     input: HWND,
@@ -85,8 +86,16 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
-    /// Creates the hidden editor and its child controls on the tray thread.
-    /// Returns the Windows error if the window or any control cannot be created.
+    /// Creates the editor and its child controls on the tray thread.
+    ///
+    /// # Returns
+    ///
+    /// The editor with its window hidden.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Windows error if the executable module cannot be obtained or
+    /// the window class, window dimensions or controls cannot be set up.
     pub(crate) fn new() -> io::Result<Self> {
         let class = wide(CLASS);
         // SAFETY: a null module name identifies this executable.
@@ -216,8 +225,16 @@ impl Editor {
         Ok(child)
     }
 
-    /// Opens the editor with the saved points, preserving edits if already open.
-    /// Returns Windows errors when the edit control cannot be populated.
+    /// Opens the editor with the saved `points`, preserving edits if already open.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the editor is visible and foreground focus has been requested.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Windows error if the edit control cannot be populated or the
+    /// window cannot be made visible.
     pub(crate) fn show(&self, points: &[Point]) -> io::Result<()> {
         // SAFETY: both handles are owned by this editor on the current thread.
         unsafe {
@@ -237,13 +254,28 @@ impl Editor {
         Ok(())
     }
 
-    /// Gives the visible editor keyboard navigation before normal message dispatch.
+    /// Offers `message` to the visible editor for keyboard navigation before
+    /// normal message dispatch.
+    ///
+    /// # Returns
+    ///
+    /// `true` if the editor handled the message, or `false` otherwise.
     pub(crate) fn handle_message(&self, message: &MSG) -> bool {
         // SAFETY: the editor and current message remain valid throughout this call.
         unsafe { IsWindowVisible(self.window) != 0 && IsDialogMessageW(self.window, message) != 0 }
     }
 
-    /// Returns a validated curve when Save was clicked, or its validation error.
+    /// Consumes a pending Save request and parses the editor contents.
+    ///
+    /// # Returns
+    ///
+    /// `None` if Save was not requested, or `Some` containing the validated points
+    /// or an error message from UTF-16 decoding or curve validation.
+    ///
+    /// # Panics
+    ///
+    /// Slicing the text buffer relies on Win32 reporting a copied length within
+    /// the supplied buffer, which `GetWindowTextW` guarantees for the edit control.
     pub(crate) fn take_points(&self) -> Option<Result<Vec<Point>, String>> {
         if !SAVE_REQUESTED.replace(false) {
             return None;

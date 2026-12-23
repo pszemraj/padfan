@@ -112,9 +112,28 @@ fn refresh(tray: &TrayIcon, items: &[CheckMenuItem; 4], mode: Curve) -> io::Resu
 }
 
 /// Runs the tray and native editor on the current thread with one controller worker.
-/// Keeps the shared `session` alive through UI cleanup and worker shutdown.
-/// Saves selected modes and validated custom curves to `path`. Returns startup,
-/// message-loop or worker errors; quit and CLI stop both join the worker.
+///
+/// # Arguments
+///
+/// * `session` - Shared controller ownership guard kept alive through UI cleanup
+///   and worker shutdown.
+/// * `settings` - Initial mode and validated Custom curve points.
+/// * `path` - Settings file where mode changes and edited custom curves are saved.
+///
+/// # Returns
+///
+/// `Ok(())` when the message loop and controller worker have both exited normally.
+/// Quit and CLI stop both join the worker.
+///
+/// # Errors
+///
+/// Returns startup, message-loop or controller worker errors. Settings save and
+/// editor errors are shown in the UI.
+///
+/// # Panics
+///
+/// The menu indexes refer to the four mode items, an array whose length is fixed
+/// at compile time. Worker panics are reported as errors when joining the worker.
 pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) -> io::Result<()> {
     let editor = Editor::new()?;
     let items =

@@ -2,9 +2,26 @@
 
 use std::io;
 
+/// Complete HID feature report, including its leading report ID.
 pub(crate) type Report = [u8; 91];
 
-/// Builds one three-byte request; `lighting` selects the lighting transaction ID.
+/// Builds a feature report with a three-byte request payload and checksum.
+///
+/// # Arguments
+///
+/// * `lighting` - Uses the lighting transaction ID when true, or the fan transaction ID otherwise.
+/// * `class` - Device command class byte.
+/// * `command` - Command byte within that class.
+/// * `payload` - Three request data bytes.
+///
+/// # Returns
+///
+/// A complete 91-byte request report with unused bytes set to zero.
+///
+/// # Panics
+///
+/// All indexed offsets lie within the fixed-size report, and the payload is
+/// exactly the length of the destination slice.
 pub(crate) fn request(lighting: bool, class: u8, command: u8, payload: [u8; 3]) -> Report {
     let mut report = [0; 91];
     report[2] = if lighting { 0x1f } else { 0x02 };
@@ -20,7 +37,28 @@ fn checksum(report: &Report) -> u8 {
     report[3..89].iter().fold(0, |xor, byte| xor ^ byte)
 }
 
-/// Returns the reply payload, or InvalidData for a mismatched or failed reply.
+/// Validates a reply against its request before exposing the payload.
+///
+/// # Arguments
+///
+/// * `sent` - Original request report used to match the transaction and command.
+/// * `received` - Complete response feature report.
+///
+/// # Returns
+///
+/// A borrowed slice of the validated response's payload bytes.
+///
+/// # Errors
+///
+/// Returns `InvalidData` for a failed response status, mismatched transaction or
+/// command, invalid report ID or trailing byte, incorrect checksum, or payload
+/// length outside 1–80 bytes.
+///
+/// # Panics
+///
+/// Header and checksum offsets are within every `Report`, and the payload length
+/// is checked before slicing, so malformed responses cannot cause an out-of-bounds
+/// access.
 pub(crate) fn reply<'a>(sent: &Report, received: &'a Report) -> io::Result<&'a [u8]> {
     if received[0] != 0
         || received[1] != 2

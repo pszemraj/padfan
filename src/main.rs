@@ -1,3 +1,5 @@
+//! Entry point for the Windows tray app and command-line cooling pad controller.
+
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(any(windows, test))]

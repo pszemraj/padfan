@@ -37,7 +37,15 @@ pub(crate) struct ResumeNotification {
 }
 
 impl ResumeNotification {
-    /// Subscribes for explicit power notifications, returning registration errors.
+    /// Subscribes for explicit Windows resume notifications.
+    ///
+    /// # Returns
+    ///
+    /// The notification registration, which stays active until dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS registration error if the subscription cannot be created.
     pub(crate) fn listen() -> io::Result<Self> {
         let parameters = Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
             Callback: Some(power_changed),
@@ -65,6 +73,11 @@ impl ResumeNotification {
     }
 
     /// Consumes a pending resume so the control loop reopens and reapplies once.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a resume notification has arrived since the flag was last
+    /// consumed, or `false` otherwise.
     pub(crate) fn take_resume(&self) -> bool {
         RESUMED.swap(false, Ordering::Relaxed)
     }
@@ -110,8 +123,18 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    /// Refuses duplicate padfan and known competing pad controllers.
-    /// Returns OS errors or AlreadyExists while a controller is active.
+    /// Acquires the same-session ownership guard, creates the stop event, and
+    /// installs a console control handler.
+    ///
+    /// # Returns
+    ///
+    /// A session that holds the ownership guard and stop event until dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AlreadyExists` if another padfan instance or a known competing
+    /// controller is running. Returns an OS error if handle creation, process
+    /// enumeration, or console control handler registration fails.
     pub(crate) fn acquire() -> io::Result<Self> {
         // SAFETY: NUL-terminated name and default user security.
         let raw = unsafe { CreateMutexW(null(), 0, wide(r"Local\padfan-controller").as_ptr()) };
@@ -135,7 +158,18 @@ impl Session {
         })
     }
 
-    /// Waits up to `milliseconds`; true means stop or Ctrl+C. Returns OS errors.
+    /// Waits for a stop signal using the given timeout in milliseconds.
+    ///
+    /// A timeout of zero polls the stop event without waiting.
+    ///
+    /// # Returns
+    ///
+    /// `true` if the stop event is signalled or a console interruption has been
+    /// recorded, or `false` if the wait times out without a stop request.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if waiting on the stop event fails.
     pub(crate) fn stopped(&self, milliseconds: u32) -> io::Result<bool> {
         if INTERRUPTED.load(Ordering::Relaxed) {
             return Ok(true);
@@ -149,7 +183,15 @@ impl Session {
     }
 }
 
-/// Signals same-session padfan; returns OS errors if absent or inaccessible.
+/// Signals the cooperative stop event for padfan in the current session.
+///
+/// # Returns
+///
+/// `Ok(())` when the stop event has been signalled.
+///
+/// # Errors
+///
+/// Returns the OS error if the stop event cannot be opened or signalled.
 pub(crate) fn stop() -> io::Result<()> {
     // SAFETY: NUL-terminated event name, uniquely owned handle, synchronous signal.
     let event = handle(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide(STOP_EVENT).as_ptr()) })?;
@@ -160,7 +202,20 @@ pub(crate) fn stop() -> io::Result<()> {
 }
 
 /// Refuses known Synapse/FanControl/OpenBlade/R-Helper processes without stopping them.
-/// Returns OS errors when enumeration fails, or AlreadyExists for a competitor.
+///
+/// # Returns
+///
+/// `Ok(())` when none of the known competing processes is present.
+///
+/// # Errors
+///
+/// Returns `AlreadyExists` when a competing process name is found, or an OS
+/// error if creating or enumerating the process snapshot fails.
+///
+/// # Panics
+///
+/// The process-name slice ends at the first NUL or the length of the fixed-size
+/// executable-name buffer, so its bounds are always valid.
 pub(crate) fn check_controllers() -> io::Result<()> {
     // SAFETY: owned snapshot; structure carries its ABI size.
     let snapshot = handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;

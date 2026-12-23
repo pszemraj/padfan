@@ -1,7 +1,9 @@
 //! Fan curve presets and last-good-demand tracking.
 
+/// A curve control point containing temperature in degrees Celsius and fan RPM.
 pub(crate) type Point = (f64, u16);
 
+/// Names of the selectable fan curve profiles, including the user-defined Custom profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Curve {
     Quiet,
@@ -13,7 +15,11 @@ pub(crate) enum Curve {
 impl Curve {
     pub(crate) const ALL: [Self; 4] = [Self::Quiet, Self::Medium, Self::Aggressive, Self::Custom];
 
-    /// Returns the command-line name of this preset.
+    /// Names this profile for command-line arguments and settings.
+    ///
+    /// # Returns
+    ///
+    /// The lowercase profile name.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Quiet => "quiet",
@@ -23,7 +29,12 @@ impl Curve {
         }
     }
 
-    /// Returns built-in points; Custom's initial points are a copy of Medium.
+    /// Retrieves the built-in points for this profile.
+    ///
+    /// # Returns
+    ///
+    /// The points in ascending temperature order. Custom returns Medium's points
+    /// as its initial default, before any user edits.
     pub(crate) fn points(self) -> &'static [Point] {
         match self {
             Self::Quiet => &[
@@ -38,8 +49,16 @@ impl Curve {
         }
     }
 
-    /// Interpolates finite degrees Celsius, clamps, and rounds to 50 RPM.
-    /// Returns 500..=2700 RPM. Saved points are rounded after interpolation.
+    /// Evaluates the built-in curve at `celsius`, clamping to its endpoint temperatures.
+    /// Custom uses the initial Medium curve.
+    ///
+    /// # Returns
+    ///
+    /// A demand in `500..=2700` RPM, rounded to the nearest 50 RPM after interpolation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `celsius` is NaN.
     pub(crate) fn rpm(self, celsius: f64) -> u16 {
         interpolate(self.points(), celsius)
     }
@@ -58,8 +77,24 @@ impl std::str::FromStr for Curve {
     }
 }
 
-/// Interpolates validated `points` at finite `celsius`, clamps to the endpoints,
-/// and rounds the resulting demand to 50 RPM.
+/// Interpolates a validated curve and clamps temperatures outside it to its endpoints.
+///
+/// # Arguments
+///
+/// * `points` - At least two points with strictly increasing finite temperatures
+///   and RPM values in `500..=2700`.
+/// * `celsius` - The temperature in degrees Celsius to evaluate.
+///
+/// # Returns
+///
+/// The interpolated demand rounded to the nearest 50 RPM.
+///
+/// # Panics
+///
+/// Panics if the curve has fewer than two points, its endpoint temperatures are
+/// invalid clamp bounds, or no interpolation segment matches the temperature
+/// (including when `celsius` is NaN). Unvalidated RPM values can also overflow
+/// during rounding in debug builds.
 pub(crate) fn interpolate(points: &[Point], celsius: f64) -> u16 {
     let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
     let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
@@ -71,6 +106,7 @@ pub(crate) fn interpolate(points: &[Point], celsius: f64) -> u16 {
     (raw / 50.0).round() as u16 * 50
 }
 
+/// Tracks the active curve, last valid fan demand, and last acknowledged demand.
 pub(crate) struct Demand {
     points: Vec<Point>,
     last_good: Option<u16>,
@@ -78,7 +114,11 @@ pub(crate) struct Demand {
 }
 
 impl Demand {
-    /// Starts tracking validated `points`, with no temperature or applied demand yet.
+    /// Starts tracking `points`, which must meet the preconditions of [`interpolate`].
+    ///
+    /// # Returns
+    ///
+    /// A tracker with no valid temperature or acknowledged demand yet.
     pub(crate) fn new(points: Vec<Point>) -> Self {
         Self {
             points,
@@ -87,19 +127,26 @@ impl Demand {
         }
     }
 
-    /// Changes validated curve points, retaining demand until a good temperature arrives.
+    /// Replaces the curve with `points`, which must meet the preconditions of
+    /// [`interpolate`]. The last good demand is retained until a valid temperature arrives.
     pub(crate) fn set_points(&mut self, points: Vec<Point>) {
         self.points = points;
     }
 
-    /// Accepts a valid ASUS reading; unavailable/invalid readings retain demand.
+    /// Updates the demand from `celsius` when it is in `1..=125` degrees Celsius.
+    /// Missing and out-of-range ASUS readings retain the previous demand.
     pub(crate) fn sample(&mut self, celsius: Option<i32>) {
         if let Some(value) = celsius.filter(|value| (1..=125).contains(value)) {
             self.last_good = Some(interpolate(&self.points, f64::from(value)));
         }
     }
 
-    /// Returns changed demand, or retained demand after reconnect/resume.
+    /// Checks whether a fan demand still needs to be applied.
+    ///
+    /// # Returns
+    ///
+    /// The last good demand in RPM if it differs from the last acknowledged demand,
+    /// including after reconnect or resume. Otherwise returns `None`.
     pub(crate) fn pending(&self) -> Option<u16> {
         self.last_good.filter(|value| Some(*value) != self.applied)
     }

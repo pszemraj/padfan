@@ -3,12 +3,14 @@
 use crate::curve::Curve;
 use std::path::PathBuf;
 
+/// Parsed command and optional settings file override.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Options {
     pub(crate) command: Command,
     pub(crate) config: Option<PathBuf>,
 }
 
+/// Operations accepted by the command-line interface, with parsed command options.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     Tray {
@@ -102,8 +104,17 @@ Example: padfan custom --points 40:1000,90:2200,100:2200
 Without --points, show the saved Custom points. Custom starts as Medium.
 Stop the running app before changing its file from the command line.";
 
-/// Parses arguments excluding the executable name. Returns an error message
-/// for unknown commands/options, missing values or invalid curve/temperature values.
+/// Parses `args`, which excludes the executable name.
+///
+/// # Returns
+///
+/// The selected command and optional settings file path. An empty argument list
+/// selects the tray application.
+///
+/// # Errors
+///
+/// Returns an error message for unknown commands or options, missing values,
+/// invalid preset names, non-finite preview temperatures or invalid Custom points.
 pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
     let mut tail = Vec::new();
     let mut config = None;
@@ -208,8 +219,14 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
     })
 }
 
-/// Prints all presets at `temperature`, or a comparison table when None.
-/// This function performs no device access.
+/// Prints preset demands in RPM without accessing hardware.
+///
+/// # Arguments
+///
+/// * `temperature` - A finite temperature in degrees Celsius, or `None` for a
+///   comparison table at several temperatures.
+/// * `custom` - At least two validated control points for the user-defined curve,
+///   ordered by increasing temperature.
 pub(crate) fn print_curves(temperature: Option<f64>, custom: &[crate::curve::Point]) {
     println!("CPU C     quiet    medium  aggressive    custom (RPM)");
     let temperatures = temperature.map_or_else(
