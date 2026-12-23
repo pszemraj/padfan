@@ -64,25 +64,29 @@ the test reports the failure.
 
 ## Validation record
 
-All checks ran on the target laptop with release builds and an ordinary user
-token, while G-Helper and the existing Razer drivers remained installed. RPM values
-are controller feedback, not independent tachometer or acoustic measurements.
+All checks ran on one laptop, an ASUS ROG Zephyrus G14 GA403UI (Ryzen 9 8945HS) with
+Windows 11, using release builds and an ordinary user token. G-Helper and Razer's
+drivers were installed. RPM values are controller feedback, not independent
+tachometer or acoustic measurements.
 
 ### 0.1.1 (2026-12-23)
 
-UI checks sent window messages to a separate copy of the release build using an
-isolated settings file, with live temperature and pad control.
+Unless noted, UI checks sent window messages to a separate copy of the release build
+using an isolated settings file, with live temperature and pad control.
 
 | Area | Result |
 | --- | --- |
-| Static checks | Formatting, Clippy with warnings denied, 20 unit tests and the release build passed. |
+| Static checks | Formatting, Clippy with warnings denied, 22 unit tests and the release build passed. |
+| Unplugging the pad | After a physical unplug, the menu and panel reported the missing pad and padfan kept running. After reconnecting, it resumed control and the normal status returned. |
 | Panel | Opened and closed from the icon; all four modes, keyboard selection, Esc, Edit and Quit worked. |
+| Losing focus | With real input, a click elsewhere closed the panel at once; Alt+Tab and the Start menu closed it within a second. It stayed open under Snipaste's capture overlay, which detected it as a window. |
 | Menu | Status line, all four modes and check marks correct. |
-| Curve editor | Drag, neighbour limits, add, right-click and Delete removal, two-point minimum, inline errors, disabled Save, Cancel, Save, and reload after restart all matched expected values. |
+| Curve editor | Graph and table editing, arrow-key steps, adding and removing points, the two-point minimum, scrolling through 12 points, inline errors, disabled Save, Cancel, Save, and reload after restart all matched expected values. |
+| Competing apps | `run` refused to start while a process named `RazerAppEngine.exe` (Synapse 4) was running. The process was a stand-in, not Synapse itself. |
 | Start at sign-in | Run entry and Startup shortcut were correct after each change, with and without an existing shortcut, and after restart. No combination registered two launches. |
 | Missing tray icon | With the icon removed from the shell, padfan kept running and restored it when the taskbar was announced again. |
 | Appearance | Dark and light themes at 200% scaling; dark at 96 DPI through a Windows compatibility layer. |
-| Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU matched 0.1.0 at 1.6% of one core. |
+| Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU was 1.7% of one core, against 1.9% for 0.1.0 in the same run. |
 | Launch styles | The panel stayed hidden at startup and opened normally from both a regular and a hidden launch. |
 | Dependencies | The executable no longer imports `VCRUNTIME140.dll` or the Universal C Runtime. |
 
@@ -112,9 +116,11 @@ RPMs were not commanded during a physical test.
 
 ### Not yet verified
 
-- Unplugging and reconnecting the pad, including the warning badge
+- Any laptop other than the one above, including ASUS models that don't report a CPU
+  temperature
+- The warning badge on the tray icon during a real fault
 - Sleep and resume
 - Launch at an actual sign-in
 - Turning off lighting that starts on
 - Changing display scaling, or moving between monitors, while padfan is open
-- Operation after complete Razer driver removal
+- Operation without Razer's drivers installed
