@@ -25,8 +25,8 @@ $exe = (Resolve-Path .\target\release\padfan.exe).Path
 Start-Process -FilePath $exe
 ```
 
-Launching `padfan.exe` normally opens its notification-area icon without a console
-or main window. Click or right-click it to select **Quiet**, **Medium**,
+Launching `padfan.exe` normally opens its fan-shaped notification-area icon
+without a console or main window. Click or right-click it to select **Quiet**, **Medium**,
 **Aggressive**, or **Custom**. The selected mode has a checkmark and is remembered
 for the next launch. The first launch uses Aggressive, preserving the original
 Performance curve.
@@ -176,21 +176,55 @@ still run after the signal. Keep the pad connected and let the test exit. Closin
 the terminal or forcibly killing the process can bypass cleanup. If the device
 is unavailable during restoration, the test reports the failure.
 
-## Optional sign-in launch
+## User installation and sign-in launch
 
-Nothing is installed automatically. After testing, keep `padfan.exe` at the path
-you intend to use (the release build path works until it is cleaned).
+After building and testing, choose **Quit** if padfan is running. In PowerShell
+from this repository, copy the executable to a stable per-user location and
+create Start Menu and Startup shortcuts:
 
-1. Press Win+R, enter `shell:startup`, and open the current user's Startup folder.
-2. Create a shortcut named **padfan**. Set its target to the full executable path
-   in quotes, for example `"C:\path\to\padfan.exe"`. No arguments are needed.
-3. The next sign-in launches the tray app with its remembered mode, without a
-   console window or elevation prompt.
+```powershell
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\padfan'
+New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+$exe = Join-Path $installDir 'padfan.exe'
+Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
+$wsh = New-Object -ComObject WScript.Shell
+foreach ($folder in @([Environment]::GetFolderPath('Programs'),
+                      [Environment]::GetFolderPath('Startup'))) {
+    $link = $wsh.CreateShortcut((Join-Path $folder 'padfan.lnk'))
+    $link.TargetPath = $exe
+    $link.WorkingDirectory = $installDir
+    $link.IconLocation = "$exe,0"
+    $link.Arguments = ''
+    $link.Save()
+}
+Start-Process -FilePath $exe -WindowStyle Hidden
+```
 
-To undo, delete only that **padfan** shortcut and run `padfan stop` to end the
-current instance (or choose **Quit**). This does not install a service or alter any Razer task,
-service, driver, update policy or audit. Permanent installation and Razer removal
-are separate decisions.
+The next sign-in, including after reboot, launches the tray app with its
+remembered mode. The tray, executable and shortcuts use the same fan artwork.
+Look under **Show hidden icons** if Windows puts it in the notification-area
+overflow. Select a mode there to remember it. A PATH change is unnecessary;
+launch **padfan** from Start, or invoke the installed executable by its full path
+for command-line use. To update it, quit, rebuild and repeat the copy command.
+
+To disable sign-in launch, remove just its Startup shortcut:
+
+```powershell
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Startup')) 'padfan.lnk')
+```
+
+To uninstall, disable sign-in launch as above, choose **Quit**, then remove the
+Start Menu shortcut and executable:
+
+```powershell
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'padfan.lnk')
+Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe')
+```
+
+Settings remain in `%APPDATA%\padfan\settings.txt` unless you delete them too.
+This installation uses
+no service and does not change existing Razer tasks, services, drivers, updates
+or audits.
 
 ## Validation
 
@@ -212,9 +246,18 @@ read-only to preserve its starting demand. A subsequent live GUI save requested
 a constant 2400 RPM, confirmed settled through a fresh handle. Restoration
 settled at 2000 RPM after briefly reporting 1750; brightness remained zero and
 the preset payloads stayed unchanged. All test processes and isolated settings
-were removed; the normal settings file and sign-in setup were untouched.
+were removed before the later user installation.
 Semble was used to review the CLI, curve interpolation, HID exchange and demand
-hold/reconnect code.
+hold/reconnect code, and the shared tray/executable icon integration.
+
+The per-user release installation was launched through its actual Startup
+shortcut. Its process path pointed to `%LOCALAPPDATA%\Programs\padfan\padfan.exe`,
+Windows listed the entry under the current user's Startup commands, and neither
+shortcut supplied mode overrides. The installed tray displayed the fan icon and
+checked Quiet, with Custom still set to Medium's points. The embedded executable
+icon was also extracted and visually checked. Formatting, Clippy, twelve tests,
+the release build, `rustdoc-checker src` (zero issues) and rustdoc with warnings
+denied passed after the icon change.
 
 In the initial physical test, ASUS reported 92°C. Stable starting feedback was
 2000 RPM, brightness was zero, and the preset payloads were `00 03` and
