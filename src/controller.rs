@@ -1,9 +1,11 @@
 //! One-second temperature control and the short, reversible physical test.
 
 use std::io;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use crate::curve::{Curve, Demand};
+use crate::curve::{Curve, Demand, Point};
 use crate::hardware::{Cpu, Pad};
 use crate::session::{self, ResumeNotification, Session};
 
@@ -19,31 +21,60 @@ pub(crate) fn inspect() -> io::Result<()> {
     Ok(())
 }
 
-/// Controls with `curve` until stopped; `quiet` suppresses status output.
+/// Controls with `curve`'s validated `points` until stopped; `quiet` suppresses output.
 /// Device loss is retried each second; unavailable temperatures retain demand.
 /// Returns process ownership, stop-event or competing-controller errors.
-pub(crate) fn run(curve: Curve, quiet: bool) -> io::Result<()> {
+pub(crate) fn run(curve: Curve, points: Vec<Point>, quiet: bool) -> io::Result<()> {
     let session = Session::acquire()?;
-    control_loop(&session, curve, quiet, None)
+    control_loop(&session, curve, points, quiet, None, None)
+}
+
+/// Runs the tray's controller with validated `points` and receives mode/point
+/// updates in this process. Shares `session` with the UI; exits when the sender closes or stop
+/// is signalled. Returns the same device/ownership errors as normal control.
+pub(crate) fn run_updates(
+    session: Arc<Session>,
+    curve: Curve,
+    points: Vec<Point>,
+    updates: Receiver<(Curve, Vec<Point>)>,
+) -> io::Result<()> {
+    control_loop(&session, curve, points, true, None, Some(&updates))
 }
 
 // The physical test uses a deadline and forbids commands below its starting RPM.
 fn control_loop(
     session: &Session,
-    curve: Curve,
+    mut curve: Curve,
+    points: Vec<Point>,
     quiet: bool,
     test: Option<(Instant, u16)>,
+    updates: Option<&Receiver<(Curve, Vec<Point>)>>,
 ) -> io::Result<()> {
     let resume = ResumeNotification::listen()?;
     let mut cpu = None;
     let mut pad: Option<Pad> = None;
-    let mut demand = Demand::new(curve);
+    let mut demand = Demand::new(points);
     if !quiet {
         println!("Curve: {}", curve.name());
     }
     let mut last_error = String::new();
     let mut tested_demand = false;
     while !session.stopped(0)? && test.is_none_or(|(deadline, _)| Instant::now() < deadline) {
+        if let Some(updates) = updates {
+            loop {
+                match updates.try_recv() {
+                    Ok((mode, points)) => {
+                        curve = mode;
+                        demand.set_points(points);
+                        if !quiet {
+                            println!("Curve: {}", curve.name());
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return Ok(()),
+                }
+            }
+        }
         let tick = Instant::now();
         if resume.take_resume() {
             pad = None;
@@ -180,10 +211,10 @@ impl Drop for Restore {
     }
 }
 
-/// Briefly increases stable RPM, exercises `curve`, then restores on a fresh handle.
+/// Briefly increases RPM, exercises `curve` with validated `points`, then restores.
 /// Never exceeds 2700 or commands below the start. Returns device/protocol errors,
 /// settling/restore failures, or an error if saved presets/brightness changed.
-pub(crate) fn hardware_test(curve: Curve) -> io::Result<()> {
+pub(crate) fn hardware_test(curve: Curve, points: Vec<Point>) -> io::Result<()> {
     let session = Session::acquire()?;
     let cpu = Cpu::open()?;
     let mut pad = Pad::open()?;
@@ -215,8 +246,10 @@ pub(crate) fn hardware_test(curve: Curve) -> io::Result<()> {
         control_loop(
             &session,
             curve,
+            points,
             false,
             Some((Instant::now() + Duration::from_secs(3), starting)),
+            None,
         )?;
         Ok(())
     })();

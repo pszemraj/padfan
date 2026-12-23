@@ -1,14 +1,34 @@
 //! Command-line parsing and hardware-free curve previews.
 
 use crate::curve::Curve;
+use std::path::PathBuf;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Options {
+    pub(crate) command: Command,
+    pub(crate) config: Option<PathBuf>,
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
-    Run { curve: Curve, quiet: bool },
+    Tray {
+        curve: Option<Curve>,
+    },
+    Run {
+        curve: Curve,
+        quiet: bool,
+    },
     Inspect,
-    Test { curve: Curve },
+    Test {
+        curve: Curve,
+    },
     Stop,
-    Curves { temperature: Option<f64> },
+    Curves {
+        temperature: Option<f64>,
+    },
+    Custom {
+        points: Option<Vec<crate::curve::Point>>,
+    },
     Help(&'static str),
     Version,
 }
@@ -18,15 +38,18 @@ const HELP: &str = "padfan — ASUS CPU temperature control for the Razer Laptop
 Usage: padfan [COMMAND] [OPTIONS]
 
 Commands:
-  run       Control the pad (default command)
+  tray      Open the tray app (default command)
+  run       Control the pad from the command line
   inspect   Read temperature, feedback, brightness and saved fan presets
   curves    Preview fan curves without accessing hardware
+  custom    Show or set the user-defined Custom curve
   test      Brief reversible fan test, then restore starting RPM
   stop      Stop this session's controller; leave last demand in place
 
 Options:
   -h, --help       Show help; use COMMAND --help for details
   -V, --version    Show package version
+  --config PATH    Use a different settings file
 
 Examples:
   padfan run --curve quiet
@@ -35,7 +58,7 @@ Examples:
 
 const RUN_HELP: &str = "Usage: padfan run [--curve NAME] [-q|--quiet]
 
-  --curve NAME   quiet, medium or aggressive (default: aggressive)
+  --curve NAME   quiet, medium, aggressive or custom (default: aggressive)
   -q, --quiet    Suppress output and launch without attaching a console
   -h, --help     Show this help
 
@@ -43,6 +66,15 @@ The quiet curve reproduces the saved custom Synapse CPU Quiet profile:
 500 RPM through 50 C, 1000 at 85 C, 1950 at 90 C, and 2550 at 100 C.
 --quiet controls output, independently of --curve.
 Stop with Ctrl+C or padfan stop. Stopping retains the last fan demand.";
+
+const TRAY_HELP: &str = "Usage: padfan tray [--curve NAME]
+
+Click or right-click the tray icon to choose Quiet, Medium, Aggressive or Custom.
+Edit Custom opens a small curve editor. Custom starts as a copy of Medium.
+The selected mode and Custom points are remembered in the settings file.
+
+  --curve NAME   Override the remembered mode for this launch
+  -h, --help     Show this help";
 
 const TEST_HELP: &str = "Usage: padfan test [--curve NAME]
 
@@ -61,9 +93,42 @@ const CURVES_HELP: &str = "Usage: padfan curves [--temperature CELSIUS]
 Without a temperature, print a comparison table. This command accesses
 no hardware and does not start a controller.";
 
+const CUSTOM_HELP: &str = "Usage: padfan custom [--points POINTS]
+
+  --points POINTS   Set Custom as temperature:RPM pairs, separated by commas
+  -h, --help        Show this help
+
+Example: padfan custom --points 40:1000,90:2200,100:2200
+Without --points, show the saved Custom points. Custom starts as Medium.
+Stop the running app before changing its file from the command line.";
+
 /// Parses arguments excluding the executable name. Returns an error message
 /// for unknown commands/options, missing values or invalid curve/temperature values.
-pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
+pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
+    let mut tail = Vec::new();
+    let mut config = None;
+    let mut input = args.iter();
+    while let Some(arg) = input.next() {
+        if arg == "--config" {
+            let path = input
+                .next()
+                .filter(|path| !path.is_empty() && !path.starts_with('-'))
+                .ok_or("--config requires a path")?;
+            config = Some(PathBuf::from(path));
+        } else if let Some(path) = arg.strip_prefix("--config=") {
+            if path.is_empty() {
+                return Err("--config requires a path".into());
+            }
+            config = Some(PathBuf::from(path));
+        } else {
+            tail.push(arg.clone());
+        }
+    }
+    let command = parse_command(&tail)?;
+    Ok(Options { command, config })
+}
+
+fn parse_command(args: &[String]) -> Result<Command, String> {
     if args.len() == 1 {
         match args[0].as_str() {
             "-h" | "--help" => return Ok(Command::Help(HELP)),
@@ -73,21 +138,24 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
     }
     let (name, tail) = match args.first() {
         Some(first) if !first.starts_with('-') => (first.as_str(), &args[1..]),
-        _ => ("run", args),
+        _ => ("tray", args),
     };
     let help = match name {
         "run" => RUN_HELP,
+        "tray" => TRAY_HELP,
         "test" => TEST_HELP,
         "curves" => CURVES_HELP,
+        "custom" => CUSTOM_HELP,
         "inspect" => "Usage: padfan inspect\n\nRead device state without changing settings.",
         "stop" => {
             "Usage: padfan stop\n\nSignal this session's controller; leave last demand in place."
         }
         _ => return Err(format!("unknown command '{name}'")),
     };
-    let mut curve = Curve::Aggressive;
+    let mut curve = None;
     let mut quiet = false;
     let mut temperature = None;
+    let mut points = None;
     let mut args = tail.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         let (option, inline) = arg
@@ -96,11 +164,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
         match option {
             "-h" | "--help" if inline.is_none() => return Ok(Command::Help(help)),
             "-q" | "--quiet" if name == "run" && inline.is_none() => quiet = true,
-            "--curve" if name == "run" || name == "test" => {
+            "--curve" if name == "run" || name == "test" || name == "tray" => {
                 let value = inline
                     .or_else(|| args.next())
                     .ok_or("--curve requires a preset name")?;
-                curve = value.parse()?;
+                curve = Some(value.parse()?);
             }
             "--temperature" if name == "curves" => {
                 let value = inline
@@ -114,13 +182,26 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
                         .ok_or_else(|| format!("invalid temperature '{value}'"))?,
                 );
             }
+            "--points" if name == "custom" => {
+                let text = inline
+                    .or_else(|| args.next())
+                    .ok_or("--points requires temperature:RPM pairs")?;
+                points = Some(crate::settings::parse_points(text)?);
+            }
             _ => return Err(format!("unexpected argument '{arg}' for {name}")),
         }
     }
     Ok(match name {
-        "run" => Command::Run { curve, quiet },
-        "test" => Command::Test { curve },
+        "tray" => Command::Tray { curve },
+        "run" => Command::Run {
+            curve: curve.unwrap_or(Curve::Aggressive),
+            quiet,
+        },
+        "test" => Command::Test {
+            curve: curve.unwrap_or(Curve::Aggressive),
+        },
         "curves" => Command::Curves { temperature },
+        "custom" => Command::Custom { points },
         "inspect" => Command::Inspect,
         "stop" => Command::Stop,
         _ => unreachable!(),
@@ -129,18 +210,19 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
 
 /// Prints all presets at `temperature`, or a comparison table when None.
 /// This function performs no device access.
-pub(crate) fn print_curves(temperature: Option<f64>) {
-    println!("CPU C     quiet    medium  aggressive (RPM)");
+pub(crate) fn print_curves(temperature: Option<f64>, custom: &[crate::curve::Point]) {
+    println!("CPU C     quiet    medium  aggressive    custom (RPM)");
     let temperatures = temperature.map_or_else(
         || vec![40.0, 50.0, 55.0, 65.0, 80.0, 85.0, 90.0, 95.0, 100.0],
         |value| vec![value],
     );
     for temp in temperatures {
         println!(
-            "{temp:5.1}     {:4}      {:4}        {:4}",
+            "{temp:5.1}     {:4}      {:4}        {:4}      {:4}",
             Curve::Quiet.rpm(temp),
             Curve::Medium.rpm(temp),
-            Curve::Aggressive.rpm(temp)
+            Curve::Aggressive.rpm(temp),
+            crate::curve::interpolate(custom, temp)
         );
     }
 }
@@ -151,17 +233,12 @@ mod tests {
 
     fn parsed(args: &[&str]) -> Result<Command, String> {
         parse(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+            .map(|options| options.command)
     }
 
     #[test]
     fn default_and_explicit_curve_selection() {
-        assert_eq!(
-            parsed(&[]).unwrap(),
-            Command::Run {
-                curve: Curve::Aggressive,
-                quiet: false
-            }
-        );
+        assert_eq!(parsed(&[]).unwrap(), Command::Tray { curve: None });
         assert_eq!(
             parsed(&["run", "--quiet", "--curve", "quiet"]).unwrap(),
             Command::Run {
@@ -170,7 +247,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parsed(&["--curve=aggressive", "-q"]).unwrap(),
+            parsed(&["run", "--curve=aggressive", "-q"]).unwrap(),
             Command::Run {
                 curve: Curve::Aggressive,
                 quiet: true
@@ -210,5 +287,39 @@ mod tests {
             Command::Help(_)
         ));
         assert_eq!(parsed(&["--version"]).unwrap(), Command::Version);
+    }
+
+    #[test]
+    fn tray_custom_and_config_options() {
+        assert_eq!(
+            parsed(&["tray", "--curve", "custom"]).unwrap(),
+            Command::Tray {
+                curve: Some(Curve::Custom)
+            }
+        );
+        assert_eq!(
+            parsed(&["--curve=quiet"]).unwrap(),
+            Command::Tray {
+                curve: Some(Curve::Quiet)
+            }
+        );
+        let options = parse(&[
+            "--config=custom-test.txt".into(),
+            "custom".into(),
+            "--points".into(),
+            "40:500,100:2700".into(),
+        ])
+        .unwrap();
+        assert_eq!(options.config, Some(PathBuf::from("custom-test.txt")));
+        assert_eq!(
+            options.command,
+            Command::Custom {
+                points: Some(vec![(40.0, 500), (100.0, 2700)])
+            }
+        );
+        assert!(parsed(&["--config"]).is_err());
+        assert!(parsed(&["--config", "--help"]).is_err());
+        assert!(parsed(&["--config", "--version"]).is_err());
+        assert!(parsed(&["--config="]).is_err());
     }
 }

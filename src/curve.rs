@@ -1,14 +1,17 @@
 //! Fan curve presets and last-good-demand tracking.
 
+pub(crate) type Point = (f64, u16);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Curve {
     Quiet,
     Medium,
     Aggressive,
+    Custom,
 }
 
 impl Curve {
-    pub(crate) const ALL: [Self; 3] = [Self::Quiet, Self::Medium, Self::Aggressive];
+    pub(crate) const ALL: [Self; 4] = [Self::Quiet, Self::Medium, Self::Aggressive, Self::Custom];
 
     /// Returns the command-line name of this preset.
     pub(crate) fn name(self) -> &'static str {
@@ -16,11 +19,12 @@ impl Curve {
             Self::Quiet => "quiet",
             Self::Medium => "medium",
             Self::Aggressive => "aggressive",
+            Self::Custom => "custom",
         }
     }
 
-    /// Returns the preset's (degrees Celsius, RPM) control points.
-    pub(crate) fn points(self) -> &'static [(f64, u16)] {
+    /// Returns built-in points; Custom's initial points are a copy of Medium.
+    pub(crate) fn points(self) -> &'static [Point] {
         match self {
             Self::Quiet => &[
                 (40.0, 500),
@@ -29,7 +33,7 @@ impl Curve {
                 (90.0, 1951),
                 (100.0, 2569),
             ],
-            Self::Medium => &[(40.0, 1000), (90.0, 2200), (100.0, 2200)],
+            Self::Medium | Self::Custom => &[(40.0, 1000), (90.0, 2200), (100.0, 2200)],
             Self::Aggressive => &[(40.0, 1000), (55.0, 2000), (80.0, 2700), (100.0, 2700)],
         }
     }
@@ -37,14 +41,7 @@ impl Curve {
     /// Interpolates finite degrees Celsius, clamps, and rounds to 50 RPM.
     /// Returns 500..=2700 RPM. Saved points are rounded after interpolation.
     pub(crate) fn rpm(self, celsius: f64) -> u16 {
-        let points = self.points();
-        let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
-        let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
-        let (low_temp, low_rpm) = segment[0];
-        let (high_temp, high_rpm) = segment[1];
-        let raw = f64::from(low_rpm)
-            + (celsius - low_temp) * f64::from(high_rpm - low_rpm) / (high_temp - low_temp);
-        (raw / 50.0).round() as u16 * 50
+        interpolate(self.points(), celsius)
     }
 }
 
@@ -55,30 +52,50 @@ impl std::str::FromStr for Curve {
         Self::ALL
             .into_iter()
             .find(|curve| curve.name() == value)
-            .ok_or_else(|| format!("unknown curve '{value}'; choose quiet, medium or aggressive"))
+            .ok_or_else(|| {
+                format!("unknown curve '{value}'; choose quiet, medium, aggressive or custom")
+            })
     }
 }
 
+/// Interpolates validated `points` at finite `celsius`, clamps to the endpoints,
+/// and rounds the resulting demand to 50 RPM.
+pub(crate) fn interpolate(points: &[Point], celsius: f64) -> u16 {
+    let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
+    let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
+    let (low_temp, low_rpm) = segment[0];
+    let (high_temp, high_rpm) = segment[1];
+    let raw = f64::from(low_rpm)
+        + (celsius - low_temp) * (f64::from(high_rpm) - f64::from(low_rpm))
+            / (high_temp - low_temp);
+    (raw / 50.0).round() as u16 * 50
+}
+
 pub(crate) struct Demand {
-    curve: Curve,
+    points: Vec<Point>,
     last_good: Option<u16>,
     applied: Option<u16>,
 }
 
 impl Demand {
-    /// Starts demand tracking for `curve`, with no temperature or applied demand yet.
-    pub(crate) fn new(curve: Curve) -> Self {
+    /// Starts tracking validated `points`, with no temperature or applied demand yet.
+    pub(crate) fn new(points: Vec<Point>) -> Self {
         Self {
-            curve,
+            points,
             last_good: None,
             applied: None,
         }
     }
 
+    /// Changes validated curve points, retaining demand until a good temperature arrives.
+    pub(crate) fn set_points(&mut self, points: Vec<Point>) {
+        self.points = points;
+    }
+
     /// Accepts a valid ASUS reading; unavailable/invalid readings retain demand.
     pub(crate) fn sample(&mut self, celsius: Option<i32>) {
         if let Some(value) = celsius.filter(|value| (1..=125).contains(value)) {
-            self.last_good = Some(self.curve.rpm(f64::from(value)));
+            self.last_good = Some(interpolate(&self.points, f64::from(value)));
         }
     }
 
@@ -130,7 +147,7 @@ mod tests {
 
     #[test]
     fn missing_temperature_never_becomes_a_cold_demand() {
-        let mut demand = Demand::new(Curve::Aggressive);
+        let mut demand = Demand::new(Curve::Aggressive.points().to_vec());
         for sample in [None, Some(0), Some(-1), Some(126), Some(i32::MAX)] {
             demand.sample(sample);
             assert_eq!(demand.pending(), None);
@@ -172,7 +189,7 @@ mod tests {
 
     #[test]
     fn selected_curve_survives_missing_samples_and_reconnection() {
-        let mut demand = Demand::new(Curve::Quiet);
+        let mut demand = Demand::new(Curve::Quiet.points().to_vec());
         demand.sample(Some(90));
         assert_eq!(demand.pending(), Some(1950));
         demand.acknowledge(1950);
@@ -181,5 +198,20 @@ mod tests {
         assert_eq!(demand.pending(), Some(1950));
         assert_eq!(Curve::Medium.rpm(90.0), 2200);
         assert_eq!(Curve::Medium.rpm(100.0), 2200);
+    }
+
+    #[test]
+    fn changing_curve_holds_last_demand_during_temperature_loss() {
+        let mut demand = Demand::new(Curve::Quiet.points().to_vec());
+        demand.sample(Some(90));
+        demand.acknowledge(1950);
+        demand.set_points(Curve::Medium.points().to_vec());
+        demand.sample(None);
+        assert_eq!(demand.pending(), None);
+        demand.reconnect();
+        assert_eq!(demand.pending(), Some(1950));
+        demand.acknowledge(1950);
+        demand.sample(Some(90));
+        assert_eq!(demand.pending(), Some(2200));
     }
 }

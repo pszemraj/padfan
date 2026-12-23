@@ -1,7 +1,7 @@
 # padfan
 
-A small, headless Windows controller for the Razer Laptop Cooling Pad
-(`1532:0F43`) on the ASUS ROG Zephyrus G14 GA403UI / Ryzen 9 8945HS.
+A small Windows tray app and command-line controller for the Razer Laptop
+Cooling Pad (`1532:0F43`) on the ASUS ROG Zephyrus G14 GA403UI / Ryzen 9 8945HS.
 It reads the existing ASUS System Control Interface and uses Windows HID from
 an ordinary user process. G-Helper can keep running.
 
@@ -22,24 +22,29 @@ cargo build --release
 $exe = (Resolve-Path .\target\release\padfan.exe).Path
 & $exe inspect | Out-Host
 & $exe curves | Out-Host
-& $exe run --curve quiet | Out-Host
+Start-Process -FilePath $exe
 ```
 
-`inspect` reads temperature, controller RPM feedback, brightness and both saved
-fan presets without changing them. `run` samples temperature about once per second
-and keeps brightness at zero. Ctrl+C stops it. The pipe makes PowerShell wait for
-this windowless executable and display its output.
+Launching `padfan.exe` normally opens its notification-area icon without a console
+or main window. Click or right-click it to select **Quiet**, **Medium**,
+**Aggressive**, or **Custom**. The selected mode has a checkmark and is remembered
+for the next launch. The first launch uses Aggressive, preserving the original
+Performance curve.
 
-For quiet background use, or to stop it from another PowerShell window:
+Mode changes update the sampler in the same running app, at its next one-second
+sample. **Quit** removes the icon and stops the controller. Stopping leaves the
+last fan demand in place; it never commands fan-off.
+
+For an optional foreground command-line controller, or to stop either interface:
 
 ```powershell
 $exe = (Resolve-Path .\target\release\padfan.exe).Path
-Start-Process -FilePath $exe -ArgumentList 'run','--curve','quiet','--quiet' -WindowStyle Hidden
+& $exe run --curve quiet | Out-Host
+# From another PowerShell window:
 & $exe stop | Out-Host
 Get-Process padfan -ErrorAction SilentlyContinue
 ```
 
-Stopping leaves the last fan demand in place. It never commands fan-off.
 Inspection and tests refuse to run while another padfan instance owns the pad.
 Known Synapse, FanControl, OpenBlade and R-Helper processes are also refused;
 the running controller exits if one appears. This is process-name detection,
@@ -49,41 +54,76 @@ not a device ownership lock shared with those applications.
 
 | Command | Behavior |
 | --- | --- |
+| No arguments, or `tray` | Open the tray app using the remembered mode. |
+| `tray --curve quiet` | Override the remembered mode for this launch. |
 | `run --curve quiet` | Control with the recovered custom CPU Quiet curve. |
 | `run --curve medium` | Control with the saved CPU Balanced curve. |
 | `run --curve aggressive` | Control with Performance, the original padfan curve. |
 | `run --quiet` or `run -q` | Suppress output and avoid attaching a console. |
-| `curves` | Print a comparison of all three curves without accessing hardware. |
+| `curves` | Print a comparison of all four curves without accessing hardware. |
 | `curves --temperature 92` | Calculate each curve's demand at 92°C without hardware. |
 | `inspect` | Read CPU temperature, RPM feedback, brightness and saved presets. |
 | `test --curve quiet` | Reversible physical test with a short Quiet control-loop exercise. |
 | `stop` | Signal the current controller to exit, retaining its last demand. |
+| `custom` | Show the saved Custom points. |
+| `custom --points "40:1000,90:2200,100:2200"` | Save Custom points while the app is stopped. |
+| `--config PATH` | Use an alternate settings file with any command. |
 | `--help` or `-h` | Show usage; `run --help`, `curves --help`, etc. give command help. |
 | `--version` or `-V` | Show the version from package metadata. |
 
-No command means `run`. The default curve is **aggressive**, preserving the
-original Performance behavior. Select `--curve quiet` explicitly for the
-customized low-noise curve. `--quiet` only controls output; it does not select a
-fan curve. For example, `run --curve quiet --quiet` combines both.
+No command means `tray`. Explicit `run` and `test` commands still default to
+**aggressive**. `--quiet` only suppresses command-line output; it does not select
+a fan curve. For example, `run --curve quiet --quiet` combines both.
 
 Options can appear in either order and accept `--curve=quiet` as well as
 `--curve quiet`. Invalid arguments return exit code 2 before hardware access;
 fatal runtime errors return 1, and successful commands return 0. Device loss
-during normal control is retried as described below. Selecting a curve applies
-to that process; stop it and launch again to change the selection.
+during normal control is retried as described below. Use the tray menu to change
+mode while running. A headless `run` keeps its launch selection until stopped.
+
+## Custom curve
+
+Custom starts as an independent copy of Medium. Choose **Edit custom curve…**
+from the tray menu and enter one `temperature:RPM` point per line, for example:
+
+```text
+40:1000
+90:2200
+100:2200
+```
+
+**Save** stores the points, selects Custom and applies it in the running app.
+**Cancel** or closing the editor discards unsaved changes. Enter at least two
+points with increasing temperatures from 1–125°C and RPM from 500–2700.
+Interpolation and rounding work the same as the built-in curves. Missing CPU
+readings continue to hold the last good demand, including during mode changes.
+
+The remembered mode and Custom points are saved in
+`%APPDATA%\padfan\settings.txt`. This is a small editable text file:
+
+```text
+mode=custom
+custom=40:1000,90:2200,100:2200
+```
+
+Stop padfan before editing this file or using `custom --points`; file changes
+are loaded at the next launch. The command-line setter changes Custom's points
+without changing the remembered mode. `--config PATH` can select a different
+file, including for isolated testing. Reading defaults does not create a file.
 
 ## Curve and device behavior
 
-These points were recovered read-only from the laptop's saved Synapse CPU
-profiles. Synapse was not opened. Quiet preserves the customized values rather
-than estimating the graph. The running utility uses its built-in points and
+The three built-in curves were recovered read-only from the laptop's saved
+Synapse CPU profiles. Synapse was not opened. Quiet preserves the customized
+values rather than estimating the graph. The running utility uses its built-in points and
 does not read or depend on Synapse's settings files.
 
 | padfan preset | Synapse profile | Control points (°C → RPM, before rounding) |
 | --- | --- | --- |
 | `quiet` | Customized Quiet | 40 → 500, 50 → 500, 85 → 1000, 90 → 1951, 100 → 2569 |
 | `medium` | Balanced | 40 → 1000, 90 → 2200, 100 → 2200 |
-| `aggressive` (default) | Performance | 40 → 1000, 55 → 2000, 80 → 2700, 100 → 2700 |
+| `aggressive` | Performance | 40 → 1000, 55 → 2000, 80 → 2700, 100 → 2700 |
+| `custom` | User configured | Starts with Medium's points. |
 
 Quiet stays at 500 RPM through 50°C, reaches 1000 at 85°C and about 1950 at
 90°C, then makes the final ramp to about 2550 at 100°C. Medium caps at 2200;
@@ -142,12 +182,12 @@ you intend to use (the release build path works until it is cleaned).
 
 1. Press Win+R, enter `shell:startup`, and open the current user's Startup folder.
 2. Create a shortcut named **padfan**. Set its target to the full executable path
-   in quotes followed by `run --curve quiet --quiet`, for example
-   `"C:\path\to\padfan.exe" run --curve quiet --quiet`.
-3. The next sign-in launches it without a console window or elevation prompt.
+   in quotes, for example `"C:\path\to\padfan.exe"`. No arguments are needed.
+3. The next sign-in launches the tray app with its remembered mode, without a
+   console window or elevation prompt.
 
 To undo, delete only that **padfan** shortcut and run `padfan stop` to end the
-current instance. This does not install a service or alter any Razer task,
+current instance (or choose **Quit**). This does not install a service or alter any Razer task,
 service, driver, update policy or audit. Permanent installation and Razer removal
 are separate decisions.
 
@@ -155,9 +195,14 @@ are separate decisions.
 
 Tested on the target laptop on 2026-12-23 with the release executable and an
 ordinary user token, while G-Helper and the existing Razer drivers remained
-installed. Formatting, Clippy with warnings denied, eight unit tests and the
+installed. Formatting, Clippy with warnings denied, twelve unit tests and the
 release build passed. The compiled release executable also exercised every
 command's help, version output, previews and invalid-argument exit codes.
+Custom defaults, save/reload across separate executable launches, selected-mode
+preservation and invalid-input rejection were checked using an isolated temporary
+settings file. Curve-change tests cover retaining the last demand while CPU
+temperature is unavailable. Tray menu and editor interaction have not yet been
+validated on the desktop.
 Semble was used to review the CLI, curve interpolation, HID exchange and demand
 hold/reconnect code.
 
