@@ -5,6 +5,8 @@ Cooling Pad (`1532:0F43`) on the ASUS ROG Zephyrus G14 GA403UI / Ryzen 9 8945HS.
 It reads the existing ASUS System Control Interface and uses Windows HID from
 an ordinary user process. G-Helper can keep running.
 
+Licensed under the [MIT License](LICENSE).
+
 ## Build and first use
 
 Prerequisites: Windows, Git, Rust with the MSVC toolchain and C++ build tools, the
