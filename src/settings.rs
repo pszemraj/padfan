@@ -1,6 +1,7 @@
 //! Selected tray mode and the user-editable Custom curve.
 
 use std::io;
+use std::num::IntErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::curve::{Curve, Point};
@@ -144,15 +145,19 @@ pub(crate) fn parse_points(text: &str) -> Result<Vec<Point>, String> {
             .trim()
             .parse::<f64>()
             .map_err(|_| "temperature must be a number")?;
+        const RPM_RANGE: &str = "RPM must be between 500 and 2700; fan-off is not supported";
         let rpm = rpm
             .trim()
             .parse::<u16>()
-            .map_err(|_| "RPM must be a whole number")?;
+            .map_err(|error| match error.kind() {
+                IntErrorKind::PosOverflow => RPM_RANGE,
+                _ => "RPM must be a whole number",
+            })?;
         if !temp.is_finite() || !(1.0..=125.0).contains(&temp) {
-            return Err("temperatures must be between 1 and 125 C".into());
+            return Err("temperatures must be between 1 and 125 °C".into());
         }
         if !(500..=2700).contains(&rpm) {
-            return Err("RPM must be between 500 and 2700; fan-off is not supported".into());
+            return Err(RPM_RANGE.into());
         }
         if points.last().is_some_and(|&(previous, _)| temp <= previous) {
             return Err("temperatures must be in increasing order".into());
@@ -219,5 +224,13 @@ mod tests {
         }
         let points = parse_points("40:2000,100:1000").unwrap();
         assert_eq!(crate::curve::interpolate(&points, 70.0), 1500);
+        for (rpm, expected) in [
+            ("2750", "between 500 and 2700"),
+            ("99999", "between 500 and 2700"),
+            ("1500.5", "whole number"),
+        ] {
+            let error = parse_points(&format!("40:1000,90:{rpm}")).unwrap_err();
+            assert!(error.contains(expected), "{rpm}: {error}");
+        }
     }
 }

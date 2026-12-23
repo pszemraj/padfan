@@ -6,34 +6,65 @@ use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::controller;
 use crate::curve::{Curve, Point};
 use crate::editor::Editor;
 use crate::hardware::wide;
+use crate::panel::{Action, Panel, View};
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::startup;
 use crate::status::Status;
+use crate::theme;
 
 fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
-/// The notification-area icon and the menu items that change while running.
+/// Converts the tray library's icon bounds to a Windows rectangle.
+fn bounds(rect: &tray_icon::Rect) -> RECT {
+    let (left, top) = (rect.position.x as i32, rect.position.y as i32);
+    RECT {
+        left,
+        top,
+        right: left + rect.size.width as i32,
+        bottom: top + rect.size.height as i32,
+    }
+}
+
+/// The notification-area icon and its right-click menu.
 struct Shell {
     tray: TrayIcon,
     icons: [Icon; 2],
     status: MenuItem,
     modes: [CheckMenuItem; 4],
+    edit: MenuItem,
     sign_in: CheckMenuItem,
+    quit: MenuItem,
     shown: Option<(String, bool)>,
 }
 
 impl Shell {
+    fn action(&self, id: &MenuId) -> Option<Action> {
+        if id == self.edit.id() {
+            Some(Action::Edit)
+        } else if id == self.sign_in.id() {
+            Some(Action::SignIn)
+        } else if id == self.quit.id() {
+            Some(Action::Quit)
+        } else {
+            let mut modes = self.modes.iter().zip(Curve::ALL);
+            modes
+                .find(|(item, _)| id == item.id())
+                .map(|(_, mode)| Action::Mode(mode))
+        }
+    }
+
     fn refresh(&mut self, mode: Curve, sign_in: bool, status: &Status) {
         for (item, candidate) in self.modes.iter().zip(Curve::ALL) {
             item.set_checked(candidate == mode);
@@ -129,7 +160,11 @@ fn apply(
 /// The menu indexes refer to the four mode items, an array whose length is fixed
 /// at compile time. Worker panics are reported as errors when joining the worker.
 pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) -> io::Result<()> {
+    theme::follow_system_menus();
     let editor = Editor::new()?;
+    let panel = Panel::new()?;
+    // Whether the current left click on the icon is closing the panel.
+    let mut closing = false;
     let mut sample = Status::default();
     let status_item = MenuItem::new(sample.line(), false, None);
     let modes =
@@ -163,7 +198,7 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
         .with_id("padfan")
         .with_menu(Box::new(menu))
         .with_tooltip(sample.tooltip(settings.mode.label()))
-        .with_menu_on_left_click(true)
+        .with_menu_on_left_click(false)
         .with_menu_on_right_click(true)
         .with_icon(icons[0].clone())
         .build()
@@ -173,7 +208,9 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
         icons,
         status: status_item,
         modes,
+        edit,
         sign_in: sign_in_item,
+        quit,
         shown: None,
     };
     let _timer = PollTimer::new()?;
@@ -213,47 +250,56 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                 }
             }
 
-            for event in MenuEvent::receiver().try_iter() {
-                if event.id() == quit.id() {
-                    break 'ui;
-                }
-                if event.id() == edit.id() {
-                    if let Err(error) = editor.show(&settings.custom) {
-                        show_error(&error.to_string());
-                    }
-                    continue;
-                }
-                if event.id() == shell.sign_in.id() {
-                    match startup::set(!sign_in) {
-                        Ok(()) => sign_in = !sign_in,
-                        Err(error) => show_error(&format!("start at sign-in: {error}")),
-                    }
-                    continue;
-                }
-                let mut choices = shell.modes.iter().zip(Curve::ALL);
-                if let Some((_, mode)) = choices.find(|(item, _)| event.id() == item.id())
-                    && settings.mode != mode
+            for event in TrayIconEvent::receiver().try_iter() {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state,
+                    rect,
+                    ..
+                } = event
                 {
-                    let mut next = settings.clone();
-                    next.mode = mode;
-                    if let Err(error) = apply(&mut settings, next, &path, &updates) {
-                        show_error(&error.to_string());
+                    match button_state {
+                        MouseButtonState::Down => closing = panel.dismiss(),
+                        MouseButtonState::Up if !closing => panel.show(bounds(&rect)),
+                        MouseButtonState::Up => {}
                     }
                 }
             }
 
-            if let Some(points) = editor.take_points() {
-                match points {
-                    Err(error) => editor.error(&error),
-                    Ok(points) => {
-                        let mut next = settings.clone();
-                        next.mode = Curve::Custom;
-                        next.custom = points;
-                        match apply(&mut settings, next, &path, &updates) {
-                            Ok(()) => editor.hide(),
-                            Err(error) => editor.error(&error.to_string()),
+            let chosen = MenuEvent::receiver()
+                .try_iter()
+                .filter_map(|event| shell.action(event.id()));
+            for action in chosen.chain(panel.take_action()) {
+                match action {
+                    Action::Quit => break 'ui,
+                    Action::Edit => {
+                        if let Err(error) = editor.show(&settings.custom) {
+                            show_error(&error.to_string());
                         }
                     }
+                    Action::SignIn => match startup::set(!sign_in) {
+                        Ok(()) => sign_in = !sign_in,
+                        Err(error) => show_error(&format!("start at sign-in: {error}")),
+                    },
+                    Action::Mode(mode) if mode != settings.mode => {
+                        let mut next = settings.clone();
+                        next.mode = mode;
+                        if let Err(error) = apply(&mut settings, next, &path, &updates) {
+                            show_error(&error.to_string());
+                        }
+                    }
+                    Action::Mode(_) => {}
+                }
+            }
+
+            if let Some(points) = editor.take_points() {
+                let next = Settings {
+                    mode: Curve::Custom,
+                    custom: points,
+                };
+                match apply(&mut settings, next, &path, &updates) {
+                    Ok(()) => editor.hide(),
+                    Err(error) => editor.error(&error.to_string()),
                 }
             }
 
@@ -262,6 +308,12 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
             }
             // Also corrects check marks, which toggle themselves when clicked.
             shell.refresh(settings.mode, sign_in, &sample);
+            panel.update(View {
+                mode: settings.mode,
+                points: settings.points(settings.mode),
+                status: sample.clone(),
+                sign_in,
+            });
         }
         Ok(())
     })();

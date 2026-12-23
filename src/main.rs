@@ -11,7 +11,13 @@ mod curve;
 #[cfg(windows)]
 mod editor;
 #[cfg(windows)]
+mod graph;
+#[cfg(windows)]
 mod hardware;
+#[cfg(windows)]
+mod paint;
+#[cfg(windows)]
+mod panel;
 #[cfg(any(windows, test))]
 mod protocol;
 #[cfg(windows)]
@@ -22,6 +28,8 @@ mod settings;
 mod startup;
 #[cfg(any(windows, test))]
 mod status;
+#[cfg(windows)]
+mod theme;
 #[cfg(windows)]
 mod tray;
 

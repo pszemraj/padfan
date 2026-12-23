@@ -11,6 +11,7 @@ resvg = { version = "0.51.0", default-features = false }
 winresource = { version = "0.1.34", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 tray-icon = { version = "0.29.0", default-features = false }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
