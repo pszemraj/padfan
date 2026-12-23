@@ -34,6 +34,7 @@ fn control_loop(session: &Session, quiet: bool, test: Option<(Instant, u16)>) ->
     let mut pad: Option<Pad> = None;
     let mut demand = Demand::default();
     let mut last_error = String::new();
+    let mut tested_demand = false;
     while !session.stopped(0)? && test.is_none_or(|(deadline, _)| Instant::now() < deadline) {
         let tick = Instant::now();
         if resume.take_resume() {
@@ -49,6 +50,11 @@ fn control_loop(session: &Session, quiet: bool, test: Option<(Instant, u16)>) ->
             cpu.as_ref().unwrap().temperature()
         })();
         demand.sample(temperature.as_ref().ok().copied());
+        if test.is_some()
+            && let Err(error) = temperature
+        {
+            return Err(error);
+        }
         if temperature.is_err() {
             cpu = None;
         }
@@ -71,14 +77,21 @@ fn control_loop(session: &Session, quiet: bool, test: Option<(Instant, u16)>) ->
                 }
                 device.demand(rpm)?;
                 demand.acknowledge(rpm);
+                tested_demand = true;
                 if !quiet {
-                    println!("CPU {:?} C -> {rpm} RPM", temperature.as_ref().ok());
+                    match &temperature {
+                        Ok(temp) => println!("CPU {temp} C -> {rpm} RPM"),
+                        Err(_) => println!("Temperature unavailable; reapplying {rpm} RPM"),
+                    }
                 }
             }
             Ok::<_, io::Error>(())
         })();
         let error = match result {
             Err(error) => {
+                if test.is_some() {
+                    return Err(error);
+                }
                 pad = None;
                 demand.reconnect();
                 error.to_string()
@@ -96,6 +109,11 @@ fn control_loop(session: &Session, quiet: bool, test: Option<(Instant, u16)>) ->
         if session.stopped(remaining.as_millis() as u32)? {
             break;
         }
+    }
+    if test.is_some() && !tested_demand {
+        return Err(io::Error::other(
+            "control-loop test ended without an acknowledged demand",
+        ));
     }
     if !quiet {
         println!("Stopped; leaving the last fan demand in place");
@@ -176,6 +194,7 @@ pub(crate) fn hardware_test() -> io::Result<()> {
         armed: true,
     };
     let observed = (|| {
+        pad.dark()?;
         println!("Requesting {target} RPM from stable {starting} RPM");
         pad.demand(target)?;
         let settled = stable_speed(&mut pad, Some(&session))?;
@@ -204,7 +223,7 @@ pub(crate) fn hardware_test() -> io::Result<()> {
     println!(
         "Reopened: {settled} RPM; brightness {final_brightness}; presets {final_presets:02X?}"
     );
-    if settled != starting || final_brightness != brightness || final_presets != presets {
+    if settled != starting || final_brightness != 0 || final_presets != presets {
         return Err(io::Error::other(
             "restored state did not match starting state",
         ));

@@ -78,11 +78,13 @@ limits and GPU settings are untouched.
 
 The test reads brightness and presets and requires four equal feedback samples
 one second apart. It requests up to 700 RPM above that starting speed, capped at
-2700, and allows up to 20 samples to settle. It then exercises the actual
-temperature control loop for three seconds, forbidding any command below the
+2700, and allows up to 20 samples to settle. It keeps brightness at zero, turning
+it off first if needed. It then exercises the actual temperature control loop
+for three seconds, forbidding any command below the
 starting RPM. Restoration uses a fresh handle, then another reopened handle
-verifies settled speed, brightness and presets. No increase is attempted from
-zero or a starting speed of 2700 RPM or higher.
+verifies settled speed, zero brightness and unchanged presets. The loop exercise
+must acknowledge a curve demand and fails on temperature or device errors.
+No increase is attempted from zero or a starting speed of 2700 RPM or higher.
 
 Use `padfan stop` or Ctrl+C to interrupt; restoration and its bounded verification
 still run after the signal. Keep the pad connected and let the test exit. Closing
@@ -104,6 +106,29 @@ To undo, delete only that **padfan** shortcut and run `padfan stop` to end the
 current instance. This does not install a service or alter any Razer task,
 service, driver, update policy or audit. Permanent installation and Razer removal
 are separate decisions.
+
+## Hardware validation
+
+Tested on the target laptop on 2026-12-23 with the release executable and an
+ordinary user token, while G-Helper and the existing Razer drivers remained
+installed. Formatting, Clippy with warnings denied, four unit tests and the
+release build passed. Semble was used to review the HID exchange and demand
+hold/reconnect code.
+
+ASUS reported 92°C. Stable starting feedback was 2000 RPM, brightness was zero,
+and the preset payloads were `00 03` and `01 01 28`. A 2700-RPM demand was
+acknowledged; feedback peaked at 2950 before settling at 2700. The shared control
+loop then read 92°C and acknowledged 2700 RPM. Restoring 2000 produced a transient
+1700-RPM reading before settling at 2000. A fresh handle confirmed 2000, zero
+brightness and unchanged presets. These are controller-feedback observations,
+not independent tachometer or acoustic measurements.
+
+A duplicate quiet controller exited with failure as intended. A cooperative stop
+sent during restoration verification succeeded, verification completed, and no
+padfan process remained. No sign-in shortcut was created.
+
+Real unplug/replug, sleep/resume, sign-in launch, turning off initially nonzero
+brightness, and operation after complete Razer driver removal remain unverified.
 
 ## Protocol references
 
