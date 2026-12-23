@@ -16,16 +16,8 @@ use crate::editor::Editor;
 use crate::hardware::wide;
 use crate::session::Session;
 use crate::settings::Settings;
+use crate::startup;
 use crate::status::Status;
-
-fn label(mode: Curve) -> &'static str {
-    match mode {
-        Curve::Quiet => "Quiet",
-        Curve::Medium => "Medium",
-        Curve::Aggressive => "Aggressive",
-        Curve::Custom => "Custom",
-    }
-}
 
 fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
@@ -37,19 +29,21 @@ struct Shell {
     icons: [Icon; 2],
     status: MenuItem,
     modes: [CheckMenuItem; 4],
+    sign_in: CheckMenuItem,
     shown: Option<(String, bool)>,
 }
 
 impl Shell {
-    fn refresh(&mut self, mode: Curve, status: &Status) {
+    fn refresh(&mut self, mode: Curve, sign_in: bool, status: &Status) {
         for (item, candidate) in self.modes.iter().zip(Curve::ALL) {
             item.set_checked(candidate == mode);
         }
+        self.sign_in.set_checked(sign_in);
         let line = status.line();
         if self.status.text() != line {
             self.status.set_text(line);
         }
-        let next = (status.tooltip(label(mode)), status.fault.is_some());
+        let next = (status.tooltip(mode.label()), status.fault.is_some());
         if self.shown.as_ref() == Some(&next) {
             return;
         }
@@ -139,8 +133,11 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
     let mut sample = Status::default();
     let status_item = MenuItem::new(sample.line(), false, None);
     let modes =
-        Curve::ALL.map(|mode| CheckMenuItem::new(label(mode), true, mode == settings.mode, None));
+        Curve::ALL.map(|mode| CheckMenuItem::new(mode.label(), true, mode == settings.mode, None));
     let edit = MenuItem::new("Edit custom curve…", true, None);
+    // If this query fails, choosing the item repeats it and shows the error.
+    let mut sign_in = startup::enabled().unwrap_or(false);
+    let sign_in_item = CheckMenuItem::new("Start at sign-in", true, sign_in, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
     menu.append_items(&[
@@ -152,6 +149,8 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
         &modes[3],
         &PredefinedMenuItem::separator(),
         &edit,
+        &sign_in_item,
+        &PredefinedMenuItem::separator(),
         &quit,
     ])
     .map_err(other)?;
@@ -163,7 +162,7 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
     let tray = TrayIconBuilder::new()
         .with_id("padfan")
         .with_menu(Box::new(menu))
-        .with_tooltip(sample.tooltip(label(settings.mode)))
+        .with_tooltip(sample.tooltip(settings.mode.label()))
         .with_menu_on_left_click(true)
         .with_menu_on_right_click(true)
         .with_icon(icons[0].clone())
@@ -174,6 +173,7 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
         icons,
         status: status_item,
         modes,
+        sign_in: sign_in_item,
         shown: None,
     };
     let _timer = PollTimer::new()?;
@@ -223,6 +223,13 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                     }
                     continue;
                 }
+                if event.id() == shell.sign_in.id() {
+                    match startup::set(!sign_in) {
+                        Ok(()) => sign_in = !sign_in,
+                        Err(error) => show_error(&format!("start at sign-in: {error}")),
+                    }
+                    continue;
+                }
                 let mut choices = shell.modes.iter().zip(Curve::ALL);
                 if let Some((_, mode)) = choices.find(|(item, _)| event.id() == item.id())
                     && settings.mode != mode
@@ -253,8 +260,8 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
             if let Some(next) = statuses.try_iter().last() {
                 sample = next;
             }
-            // Also restores the check mark that clicking the selected mode toggles off.
-            shell.refresh(settings.mode, &sample);
+            // Also corrects check marks, which toggle themselves when clicked.
+            shell.refresh(settings.mode, sign_in, &sample);
         }
         Ok(())
     })();

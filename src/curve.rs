@@ -29,6 +29,20 @@ impl Curve {
         }
     }
 
+    /// Names this profile for the tray, panel and tooltip.
+    ///
+    /// # Returns
+    ///
+    /// The capitalized profile name.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Quiet => "Quiet",
+            Self::Medium => "Medium",
+            Self::Aggressive => "Aggressive",
+            Self::Custom => "Custom",
+        }
+    }
+
     /// Retrieves the built-in points for this profile.
     ///
     /// # Returns

@@ -18,6 +18,8 @@ mod protocol;
 mod session;
 #[cfg(any(windows, test))]
 mod settings;
+#[cfg(windows)]
+mod startup;
 #[cfg(any(windows, test))]
 mod status;
 #[cfg(windows)]
