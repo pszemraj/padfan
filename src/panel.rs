@@ -106,8 +106,10 @@ fn with<T>(change: impl FnOnce(&mut State) -> T) -> T {
 
 fn hide(window: HWND) {
     with(|state| state.hidden_at = Some(Instant::now()));
+    // The first ShowWindow call can apply the launcher's window state instead.
+    let flags = SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
     // SAFETY: the panel window belongs to this thread.
-    unsafe { ShowWindow(window, SW_HIDE) };
+    unsafe { SetWindowPos(window, null_mut(), 0, 0, 0, 0, flags) };
 }
 
 fn choose(window: HWND, index: usize) {
