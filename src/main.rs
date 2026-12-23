@@ -12,8 +12,6 @@ mod curve;
 mod editor;
 #[cfg(windows)]
 mod hardware;
-#[cfg(windows)]
-mod icon;
 #[cfg(any(windows, test))]
 mod protocol;
 #[cfg(windows)]

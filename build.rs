@@ -1,8 +1,12 @@
-#[path = "src/icon.rs"]
-mod icon;
-
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Resolvers, Tree};
 use std::io;
 use std::path::PathBuf;
+
+const ICON: &str = "docs/assets/icon.svg";
+// Notification-area sizes at 100% to 250% scaling, then larger shell sizes.
+const SIZES: [u32; 10] = [16, 20, 24, 28, 32, 36, 40, 48, 64, 256];
+const TRAY_SIZES: usize = 7;
 
 // Themed controls, sharp rendering on scaled displays, and no elevation.
 // winresource pads each line with spaces, so an XML declaration would be invalid.
@@ -34,28 +38,60 @@ const MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" man
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/icon.rs");
+    println!("cargo:rerun-if-changed={ICON}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
     }
 
-    let path = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"))
-        .join("padfan.ico");
-    std::fs::write(&path, ico())?;
+    let svg = std::fs::read_to_string(ICON)?;
+    let warning = toggled(&svg, r#"id="badge" display="none""#, r#"id="badge""#);
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
     let mut resource = winresource::WindowsResource::new();
-    resource.set_icon(path.to_str().expect("icon path must be valid Unicode"));
+    // The application loads these as icon resources 1 and 2.
+    for (id, svg, sizes) in [
+        ("1", &svg, &SIZES[..]),
+        ("2", &warning, &SIZES[..TRAY_SIZES]),
+    ] {
+        let path = out.join(format!("padfan-{id}.ico"));
+        std::fs::write(&path, ico(svg, sizes))?;
+        let path = path.to_str().expect("icon path must be valid Unicode");
+        resource.set_icon_with_id(path, id);
+    }
     resource.set_manifest(MANIFEST);
     resource.compile()
 }
 
-fn ico() -> Vec<u8> {
-    const SIZES: [u32; 4] = [16, 32, 48, 256];
-    let images = SIZES.map(dib);
+fn toggled(svg: &str, from: &str, to: &str) -> String {
+    assert!(svg.contains(from), "{ICON} must contain {from}");
+    svg.replace(from, to)
+}
+
+// Straight-alpha RGBA, without the fine details that blur at small sizes.
+fn render(svg: &str, size: u32) -> Vec<u8> {
+    let svg = if size <= 24 {
+        toggled(svg, r#"id="detail""#, r#"id="detail" display="none""#)
+    } else {
+        svg.to_owned()
+    };
+    let tree = Tree::from_str(&svg, &Options::default(), &Resolvers::default())
+        .unwrap_or_else(|error| panic!("{ICON}: {error}"));
+    let mut pixmap = Pixmap::new(size, size).expect("icon sizes are nonzero");
+    let scale = size as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    pixmap.take_demultiplied()
+}
+
+fn ico(svg: &str, sizes: &[u32]) -> Vec<u8> {
+    let images: Vec<_> = sizes.iter().map(|&size| dib(svg, size)).collect();
     // ICONDIR (reserved, type = icon, count), then one ICONDIRENTRY per size.
     let mut bytes = vec![0, 0, 1, 0];
-    bytes.extend_from_slice(&(SIZES.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * SIZES.len() as u32;
-    for (size, image) in SIZES.into_iter().zip(&images) {
+    bytes.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (&size, image) in sizes.iter().zip(&images) {
         // ICO encodes a 256-pixel dimension as zero.
         bytes.extend_from_slice(&[size as u8, size as u8, 0, 0]);
         bytes.extend_from_slice(&1u16.to_le_bytes()); // planes
@@ -70,8 +106,8 @@ fn ico() -> Vec<u8> {
     bytes
 }
 
-fn dib(size: u32) -> Vec<u8> {
-    let rgba = icon::rgba(size);
+fn dib(svg: &str, size: u32) -> Vec<u8> {
+    let rgba = render(svg, size);
     let row_bytes = size as usize * 4;
     let mask_stride = (size as usize).div_ceil(32) * 4;
     let mut bytes = Vec::new();

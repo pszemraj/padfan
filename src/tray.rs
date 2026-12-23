@@ -31,9 +31,8 @@ fn tooltip(mode: Curve) -> String {
 }
 
 fn icon() -> io::Result<Icon> {
-    const SIZE: u32 = 64;
-    Icon::from_rgba(crate::icon::rgba(SIZE), SIZE, SIZE)
-        .map_err(|error| io::Error::other(error.to_string()))
+    // build.rs embeds this resource at each notification-area size.
+    Icon::from_resource(1, None).map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn show_error(error: &str) {
