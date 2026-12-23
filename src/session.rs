@@ -239,7 +239,9 @@ pub(crate) fn check_controllers() -> io::Result<()> {
             .position(|&ch| ch == 0)
             .unwrap_or(entry.szExeFile.len());
         let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_ascii_lowercase();
+        // Synapse 4 runs as RazerAppEngine.exe.
         if name.contains("synapse")
+            || name == "razerappengine.exe"
             || name == "fancontrol.exe"
             || name.starts_with("openblade")
             || name.starts_with("r-helper")
