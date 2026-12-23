@@ -417,6 +417,10 @@ impl Panel {
     /// Opens the panel on the monitor containing the tray icon.
     ///
     /// `icon` is the icon's rectangle in physical screen coordinates.
+    ///
+    /// # Panics
+    ///
+    /// The only divisor is a nonzero constant, so positioning cannot panic.
     pub(crate) fn show(&self, icon: RECT) {
         // SAFETY: outputs are writable, structures carry their size, and the panel
         // window belongs to this thread.

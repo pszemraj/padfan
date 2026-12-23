@@ -117,7 +117,12 @@ pub(crate) fn follow_system_menus() {
     }
 }
 
-/// Matches a window's title bar to `palette`. Unsupported systems keep the default.
+/// Matches a window's title bar to a theme. Unsupported systems keep the default.
+///
+/// # Arguments
+///
+/// * `window` - A top-level window owned by the calling thread.
+/// * `palette` - The theme to match.
 pub(crate) fn style_frame(window: HWND, palette: &Palette) {
     let dark = i32::from(palette.dark);
     // SAFETY: the attribute is a BOOL supplied with its exact size.
@@ -131,7 +136,12 @@ pub(crate) fn style_frame(window: HWND, palette: &Palette) {
     };
 }
 
-/// Matches a native child control to `palette`.
+/// Matches a native child control to a theme.
+///
+/// # Arguments
+///
+/// * `control` - A control owned by the calling thread.
+/// * `palette` - The theme to match.
 pub(crate) fn style_control(control: HWND, palette: &Palette) {
     let name = wide(if palette.dark {
         "DarkMode_Explorer"

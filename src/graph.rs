@@ -29,7 +29,12 @@ impl Graph {
         }
     }
 
-    /// Fits a graph of `points` and its axis labels inside `area`.
+    /// Fits a graph and its axis labels inside an area.
+    ///
+    /// # Arguments
+    ///
+    /// * `area` - Space for the plot and labels.
+    /// * `points` - The curve whose temperatures the graph must span.
     ///
     /// # Returns
     ///
@@ -73,9 +78,18 @@ impl Graph {
 
     /// Finds the point under the mouse.
     ///
+    /// # Arguments
+    ///
+    /// * `points` - The curve shown on this graph.
+    /// * `x`, `y` - The mouse position.
+    ///
     /// # Returns
     ///
-    /// The index of the closest point within 12 units of `x`, `y`, if any.
+    /// The index of the closest point within 12 units of the mouse, if any.
+    ///
+    /// # Panics
+    ///
+    /// Indexes come from the bounds of `points`, so lookups always succeed.
     pub(crate) fn hit(&self, points: &[Point], x: f32, y: f32) -> Option<usize> {
         let distance =
             |&(celsius, rpm): &Point| (self.x(celsius) - x).hypot(self.y(f64::from(rpm)) - y);
@@ -113,6 +127,11 @@ impl Graph {
 
     /// Adds a point at a mouse position within the plot.
     ///
+    /// # Arguments
+    ///
+    /// * `points` - A valid curve, updated in place and still valid afterwards.
+    /// * `x`, `y` - The mouse position.
+    ///
     /// # Returns
     ///
     /// The new point's index, or `None` outside the plot or on an existing temperature.
@@ -140,6 +159,10 @@ impl Graph {
     /// * `palette` - Colors of the current theme.
     /// * `points` - A valid curve.
     /// * `mark` - What to emphasize on the curve.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `points` is empty, which no valid curve is.
     pub(crate) fn draw(
         &self,
         canvas: &mut Canvas,

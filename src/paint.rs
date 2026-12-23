@@ -25,6 +25,11 @@ pub(crate) struct Area {
 impl Area {
     /// Creates an area from its top-left corner and size.
     ///
+    /// # Arguments
+    ///
+    /// * `x`, `y` - Position of the top-left corner.
+    /// * `width`, `height` - Size to the right and downward.
+    ///
     /// # Returns
     ///
     /// The area with the given bounds.
@@ -38,6 +43,10 @@ impl Area {
     }
 
     /// Tests whether a point lies inside this area.
+    ///
+    /// # Arguments
+    ///
+    /// * `x`, `y` - The position to test.
     ///
     /// # Returns
     ///
@@ -205,26 +214,58 @@ impl Canvas {
     }
 
     /// Fills a rounded rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// * `area` - Outer bounds.
+    /// * `radius` - Corner radius, at most half the shorter side.
+    /// * `color` - Fill color.
     pub(crate) fn round_rect(&mut self, area: Area, radius: f32, color: Rgb) {
         self.fill(rounded(area, radius), &solid(color, 255));
     }
 
     /// Outlines a rounded rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// * `area` - Bounds followed by the center of the stroke.
+    /// * `radius` - Corner radius, at most half the shorter side.
+    /// * `width` - Stroke width.
+    /// * `color` - Stroke color.
     pub(crate) fn round_outline(&mut self, area: Area, radius: f32, width: f32, color: Rgb) {
         self.stroke(rounded(area, radius), width, &solid(color, 255));
     }
 
-    /// Fills a circle centered on `x`, `y`.
+    /// Fills a circle.
+    ///
+    /// # Arguments
+    ///
+    /// * `x`, `y` - Center position.
+    /// * `radius` - Distance from the center to the edge.
+    /// * `color` - Fill color.
     pub(crate) fn circle(&mut self, x: f32, y: f32, radius: f32, color: Rgb) {
         self.fill(PathBuilder::from_circle(x, y, radius), &solid(color, 255));
     }
 
-    /// Strokes a line through `points` with rounded joins; `alpha` is its opacity.
+    /// Strokes a line with rounded joins and ends.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - Positions to connect in order.
+    /// * `width` - Stroke width.
+    /// * `color` - Stroke color.
+    /// * `alpha` - Opacity, where 255 is opaque.
     pub(crate) fn line(&mut self, points: &[(f32, f32)], width: f32, color: Rgb, alpha: u8) {
         self.stroke(polyline(points), width, &solid(color, alpha));
     }
 
-    /// Fills the region between a line and `bottom`, fading out downward.
+    /// Fills the region below a line, fading out downward.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - Positions along the line, from left to right.
+    /// * `bottom` - Vertical position where the region ends.
+    /// * `color` - Color at the top of the fade.
     pub(crate) fn fade_below(&mut self, points: &[(f32, f32)], bottom: f32, color: Rgb) {
         let (Some(&(first, _)), Some(&(last, _))) = (points.first(), points.last()) else {
             return;
@@ -253,6 +294,12 @@ impl Canvas {
     }
 
     /// Adds one vertically centered line of text, shortened with an ellipsis to fit.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text, drawn above all shapes.
+    /// * `area` - Bounds used for alignment and clipping.
+    /// * `style` - Size, weight, color and horizontal alignment.
     pub(crate) fn text(&mut self, text: impl Into<String>, area: Area, style: Style) {
         self.texts.push(Text {
             text: text.into(),
