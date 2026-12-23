@@ -89,6 +89,7 @@ using an isolated settings file, with live temperature and pad control.
 | Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU was 1.7% of one core, against 1.9% for 0.1.0 in the same run. |
 | Launch styles | The panel stayed hidden at startup and opened normally from both a regular and a hidden launch. |
 | Dependencies | The executable no longer imports `VCRUNTIME140.dll` or the Universal C Runtime. |
+| Setup skill | Every command except the public download ran in Windows PowerShell 5.1 and PowerShell 7, with the user folders and sign-in entry redirected to temporary ones. |
 
 ### 0.1.0 (2026-12-23)
 
@@ -118,6 +119,7 @@ RPMs were not commanded during a physical test.
 
 - Any laptop other than the one above, including ASUS models that don't report a CPU
   temperature
+- An agent completing the setup skill on a laptop without padfan
 - The warning badge on the tray icon during a real fault
 - Sleep and resume
 - Launch at an actual sign-in
