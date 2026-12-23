@@ -6,7 +6,10 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Controls::EM_SETSEL;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, SetFocus, VK_A, VK_CONTROL,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::curve::Point;
@@ -254,15 +257,29 @@ impl Editor {
         Ok(())
     }
 
-    /// Offers `message` to the visible editor for keyboard navigation before
-    /// normal message dispatch.
+    /// Offers `message` to the visible editor for Ctrl+A selection and keyboard
+    /// navigation before normal message dispatch.
     ///
     /// # Returns
     ///
     /// `true` if the editor handled the message, or `false` otherwise.
     pub(crate) fn handle_message(&self, message: &MSG) -> bool {
         // SAFETY: the editor and current message remain valid throughout this call.
-        unsafe { IsWindowVisible(self.window) != 0 && IsDialogMessageW(self.window, message) != 0 }
+        unsafe {
+            if IsWindowVisible(self.window) == 0 {
+                return false;
+            }
+            if message.message == WM_KEYDOWN
+                && message.wParam == usize::from(VK_A)
+                && message.hwnd == self.input
+                && GetFocus() == self.input
+                && GetKeyState(i32::from(VK_CONTROL)) < 0
+            {
+                SendMessageW(self.input, EM_SETSEL, 0, -1);
+                return true;
+            }
+            IsDialogMessageW(self.window, message) != 0
+        }
     }
 
     /// Consumes a pending Save request and parses the editor contents.

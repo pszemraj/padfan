@@ -92,7 +92,8 @@ from the tray menu and enter one `temperature:RPM` point per line, for example:
 100:2200
 ```
 
-**Save** stores the points, selects Custom and applies it in the running app.
+Ctrl+A selects all points in the editor. **Save** stores the points, selects
+Custom and applies it in the running app.
 **Cancel** or closing the editor discards unsaved changes. Enter at least two
 points with increasing temperatures from 1–125°C and RPM from 500–2700.
 Interpolation and rounding work the same as the built-in curves. Missing CPU
@@ -201,8 +202,17 @@ command's help, version output, previews and invalid-argument exit codes.
 Custom defaults, save/reload across separate executable launches, selected-mode
 preservation and invalid-input rejection were checked using an isolated temporary
 settings file. Curve-change tests cover retaining the last demand while CPU
-temperature is unavailable. Tray menu and editor interaction have not yet been
-validated on the desktop.
+temperature is unavailable.
+
+Desktop interaction was checked at 200% display scale: left- and right-click
+menus, all four checked mode choices, Ctrl+A, invalid-input rejection, Cancel,
+Save selecting Custom, remembered mode and points after quit/restart, and both
+Quit and CLI stop closing the app. The mode click-through held the pad interface
+read-only to preserve its starting demand. A subsequent live GUI save requested
+a constant 2400 RPM, confirmed settled through a fresh handle. Restoration
+settled at 2000 RPM after briefly reporting 1750; brightness remained zero and
+the preset payloads stayed unchanged. All test processes and isolated settings
+were removed; the normal settings file and sign-in setup were untouched.
 Semble was used to review the CLI, curve interpolation, HID exchange and demand
 hold/reconnect code.
 
@@ -217,7 +227,7 @@ not independent tachometer or acoustic measurements.
 
 A duplicate quiet controller exited with failure as intended. A cooperative stop
 sent during restoration verification succeeded, verification completed, and no
-padfan process remained. No sign-in shortcut was created.
+padfan process remained.
 
 The later preset-selection regression used `test --curve aggressive`. The CPU
 started at 71°C and cooled to 57°C during the test; the selected curve
