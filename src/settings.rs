@@ -160,6 +160,10 @@ pub(crate) const ORDER: &str = "temperatures must be in increasing order";
 /// # Returns
 ///
 /// That point's index, or `None` if every temperature increases.
+///
+/// # Panics
+///
+/// Each window holds exactly two points, so indexing always succeeds.
 pub(crate) fn out_of_order(points: &[Point]) -> Option<usize> {
     points
         .windows(2)
