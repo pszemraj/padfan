@@ -4,6 +4,11 @@ A Windows tray app that adjusts a Razer Laptop Cooling Pad's fan speed from CPU
 temperature. Choose Quiet, Medium, Aggressive or an editable Custom curve from
 the tray menu. G-Helper can keep running.
 
+<p>
+  <img src="docs/assets/tray-menu.png" alt="padfan tray menu with Quiet selected and all four fan modes" width="230" align="top">
+  <img src="docs/assets/custom-curve.png" alt="padfan custom curve editor showing temperature and RPM points" width="440" align="top">
+</p>
+
 Tested on the ASUS ROG Zephyrus G14 GA403UI / Ryzen 9 8945HS with the Razer Laptop
 Cooling Pad (`1532:0F43`). See [hardware support and behavior](docs/hardware.md)
 before using another setup.
