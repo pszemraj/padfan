@@ -71,8 +71,8 @@ Stop with Ctrl+C or padfan stop. Stopping retains the last fan demand.";
 
 const TRAY_HELP: &str = "Usage: padfan tray [--curve NAME]
 
-Click or right-click the tray icon to choose Quiet, Medium, Aggressive or Custom.
-Edit Custom opens a small curve editor. Custom starts as a copy of Medium.
+Click the tray icon for live status and fan modes; right-click it for a menu.
+Edit custom curve opens a graph of Custom, which starts as a copy of Medium.
 The selected mode and Custom points are remembered in the settings file.
 
   --curve NAME   Override the remembered mode for this launch

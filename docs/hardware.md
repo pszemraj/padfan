@@ -23,6 +23,16 @@ the next one-second sample. Brightness is read before any lighting write; zero
 is left alone. A nonzero reading uses the pad-specific `0F/04` command, followed
 by a readback. Brightness reads also detect disconnection while RPM is unchanged.
 
+The tray tooltip, menu and panel report the latest sample. A warning badge on the
+icon marks the three faults:
+
+| Status | Meaning |
+| --- | --- |
+| `CPU 71 °C · target 2450 RPM` | Normal. The target is the last demand the pad acknowledged, not a measured fan speed. |
+| `Cooling pad not found, retrying` | No pad is connected. Check its USB connection. |
+| `Cooling pad not responding, retrying` | The pad is present but a request failed. The panel shows the underlying error. |
+| `CPU temperature unavailable, holding 2450 RPM` | The ASUS driver returned no valid reading, so the last target stays in place. The panel shows the underlying error. |
+
 Controller speed feedback is not used to adjust demand: it can overshoot and
 undershoot during settling. Neither saved fan preset is changed. ASUS access is
 limited to the CPU-temperature read. Internal fans, G-Helper settings, power

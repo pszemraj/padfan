@@ -60,7 +60,19 @@ selection until stopped.
 ## Custom curve
 
 Custom starts as an independent copy of Medium. Choose **Edit custom curve…**
-from the tray menu and enter one `temperature:RPM` point per line, for example:
+from the tray panel or menu to open the editor:
+
+![Curve editor with a graph of five points beside their typed values](assets/custom-curve.png)
+
+| Action | On the graph |
+| --- | --- |
+| Move a point | Drag it. It snaps to 1°C and 50 RPM and stops at its neighbours. |
+| Add a point | Double-click an empty spot. |
+| Remove a point | Right-click it, or select it and press Delete. |
+
+The graph and the typed values stay in step. Type one `temperature:RPM` point per
+line for exact values, including fractional temperatures or points outside the
+graph's usual 30–110°C range:
 
 ```text
 40:1000
@@ -68,10 +80,12 @@ from the tray menu and enter one `temperature:RPM` point per line, for example:
 100:2200
 ```
 
-Ctrl+A selects all points in the editor. **Save** stores the points, selects
-Custom and applies it in the running app.
-**Cancel** or closing the editor discards unsaved changes. Enter at least two
-points with increasing temperatures from 1–125°C and RPM from 500–2700.
+Enter at least two points with increasing temperatures from 1–125°C and RPM from
+500–2700. The editor explains invalid values as you type and enables **Save** once
+they are fixed. **Save** stores the points, selects Custom and applies it in the
+running app. **Cancel**, Esc or closing the editor discards unsaved changes.
+Ctrl+A selects all typed points.
+
 Interpolation and rounding work the same as the built-in curves. Missing CPU
 readings continue to hold the last good demand, including during mode changes.
 
@@ -113,29 +127,30 @@ for sensor failures, reconnection and lighting.
 
 ## Start at sign-in
 
-First [install the executable](../README.md#install-for-your-user), then choose
-**Quit** if padfan is running. These PowerShell commands add Start Menu and
-Startup shortcuts and launch the installed app:
+First [install the executable](../README.md#install-for-your-user), then turn on
+**Start at sign-in** in the tray panel or menu of the installed copy. The next
+sign-in, including after reboot, launches the tray app with its remembered mode.
+
+The setting is the `padfan` value under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and points to the executable
+you turned it on from. If you move that file, turn the setting off and on again.
+A `padfan.lnk` shortcut in your Startup folder, which the 0.1.0 instructions
+created, also counts as on; turning the setting off removes it. If you disable
+padfan under **Startup apps** in Windows Settings, that takes precedence and the
+tray still shows the setting as on.
+
+To also launch **padfan** from Start, add a Start Menu shortcut in PowerShell:
 
 ```powershell
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\padfan'
 $exe = Join-Path $installDir 'padfan.exe'
 $wsh = New-Object -ComObject WScript.Shell
-foreach ($folder in @([Environment]::GetFolderPath('Programs'),
-                      [Environment]::GetFolderPath('Startup'))) {
-    $link = $wsh.CreateShortcut((Join-Path $folder 'padfan.lnk'))
-    $link.TargetPath = $exe
-    $link.WorkingDirectory = $installDir
-    $link.IconLocation = "$exe,0"
-    $link.Arguments = ''
-    $link.Save()
-}
-Start-Process -FilePath $exe -WindowStyle Hidden
+$link = $wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'padfan.lnk'))
+$link.TargetPath = $exe
+$link.WorkingDirectory = $installDir
+$link.IconLocation = "$exe,0"
+$link.Save()
 ```
-
-The next sign-in, including after reboot, launches the tray app with its
-remembered mode. Both shortcuts use the executable's fan icon. You can also
-launch **padfan** from Start. No PATH change or administrator rights are needed.
 
 ## Updating and removing padfan
 
@@ -148,20 +163,19 @@ Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
 Start-Process -FilePath $exe -WindowStyle Hidden
 ```
 
-To disable sign-in launch, remove just its Startup shortcut:
+For a downloaded release, choose **Quit** and repeat the
+[install step](../README.md#install-for-your-user) from the newly extracted folder.
+
+To disable sign-in launch, turn off **Start at sign-in** in the tray panel or menu.
+
+To uninstall, turn off **Start at sign-in**, choose **Quit**, then remove the
+executable and the Start Menu shortcut if you added one:
 
 ```powershell
-Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Startup')) 'padfan.lnk')
-```
-
-To uninstall, disable sign-in launch as above, choose **Quit**, then remove the
-Start Menu shortcut and executable:
-
-```powershell
-Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'padfan.lnk')
 Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe')
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'padfan.lnk') -ErrorAction SilentlyContinue
 ```
 
 Settings remain in `%APPDATA%\padfan\settings.txt` unless you delete them too.
-Installation uses shortcuts rather than a service and leaves the existing
-Razer tasks, services and drivers unchanged.
+Installation adds no service and leaves the existing Razer tasks, services and
+drivers unchanged.
