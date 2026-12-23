@@ -7,14 +7,19 @@ an ordinary user process. G-Helper can keep running.
 
 ## Build and first use
 
-Prerequisites: Windows, Rust with the MSVC toolchain and C++ build tools, the
+Prerequisites: Windows, Git, Rust with the MSVC toolchain and C++ build tools, the
 existing ASUS System Control Interface driver, and the cooling pad. Close Synapse
 and other external pad controllers. Keep the installed Razer drivers for now;
 operation after complete Razer removal has not been established.
 
-From PowerShell in this repository:
+From PowerShell in the directory where you want the checkout (skip the first two
+commands if you are already in this repository). If padfan is already running,
+choose **Quit** from its tray menu before inspecting or launching another
+controller:
 
 ```powershell
+git clone https://github.com/pszemraj/padfan.git
+cd padfan
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
@@ -35,17 +40,24 @@ Mode changes update the sampler in the same running app, at its next one-second
 sample. **Quit** removes the icon and stops the controller. Stopping leaves the
 last fan demand in place; it never commands fan-off.
 
-For an optional foreground command-line controller, or to stop either interface:
+For an optional foreground command-line controller, first choose **Quit** from
+the tray menu. From PowerShell in this repository:
 
 ```powershell
 $exe = (Resolve-Path .\target\release\padfan.exe).Path
 & $exe run --curve quiet | Out-Host
-# From another PowerShell window:
+```
+
+To stop either interface, open another PowerShell window in this repository:
+
+```powershell
+$exe = (Resolve-Path .\target\release\padfan.exe).Path
 & $exe stop | Out-Host
 Get-Process padfan -ErrorAction SilentlyContinue
 ```
 
-Inspection and tests refuse to run while another padfan instance owns the pad.
+Control, inspection and tests refuse to start while another padfan instance owns
+the pad.
 Known Synapse, FanControl, OpenBlade and R-Helper processes are also refused;
 the running controller exits if one appears. This is process-name detection,
 not a device ownership lock shared with those applications.
@@ -151,10 +163,14 @@ limits and GPU settings are untouched.
 
 ## Reversible physical test
 
+Choose **Quit** from the tray menu before testing. From PowerShell in this
+repository:
+
 ```powershell
-& .\target\release\padfan.exe test | Out-Host
+$exe = (Resolve-Path .\target\release\padfan.exe).Path
+& $exe test | Out-Host
 # Exercise another curve instead:
-& .\target\release\padfan.exe test --curve quiet | Out-Host
+& $exe test --curve quiet | Out-Host
 ```
 
 The test reads brightness and presets and requires four equal feedback samples
@@ -171,10 +187,18 @@ than the starting RPM at the current temperature, the test reports failure and
 restores the starting demand rather than issuing the lower command. Use the
 hardware-free `curves --temperature` preview to check a curve beforehand.
 
-Use `padfan stop` or Ctrl+C to interrupt; restoration and its bounded verification
-still run after the signal. Keep the pad connected and let the test exit. Closing
-the terminal or forcibly killing the process can bypass cleanup. If the device
-is unavailable during restoration, the test reports the failure.
+Use Ctrl+C to interrupt, or run this from another PowerShell window in the
+repository:
+
+```powershell
+$exe = (Resolve-Path .\target\release\padfan.exe).Path
+& $exe stop | Out-Host
+```
+
+Restoration and its bounded verification still run after the signal. Keep the
+pad connected and let the test exit. Closing the terminal or forcibly killing
+the process can bypass cleanup. If the device is unavailable during restoration,
+the test reports the failure.
 
 ## User installation and sign-in launch
 
