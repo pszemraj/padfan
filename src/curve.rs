@@ -151,6 +151,15 @@ impl Demand {
         self.last_good.filter(|value| Some(*value) != self.applied)
     }
 
+    /// Reports the demand the connected pad is holding.
+    ///
+    /// # Returns
+    ///
+    /// The last acknowledged demand in RPM, or `None` since the last reconnect.
+    pub(crate) fn applied(&self) -> Option<u16> {
+        self.applied
+    }
+
     /// Records a successfully acknowledged RPM demand.
     pub(crate) fn acknowledge(&mut self, rpm: u16) {
         self.applied = Some(rpm);

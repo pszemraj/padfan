@@ -59,9 +59,16 @@ impl Cpu {
     ///
     /// # Errors
     ///
-    /// Returns the OS error if the ASUS interface cannot be opened.
+    /// Returns an error naming the ASUS driver and OS cause if it cannot be opened.
     pub(crate) fn open() -> io::Result<Self> {
-        open(&wide(r"\\.\ATKACPI"), GENERIC_READ).map(Self)
+        open(&wide(r"\\.\ATKACPI"), GENERIC_READ)
+            .map(Self)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("ASUS System Control Interface driver unavailable: {error}"),
+                )
+            })
     }
 
     /// Reads ASUS CPU degrees Celsius; rejects missing or implausible readings.
@@ -245,7 +252,7 @@ impl Pad {
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "cooling pad HID collection not found",
+            "cooling pad not found; check its USB connection",
         ))
     }
 

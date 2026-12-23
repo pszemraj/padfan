@@ -16,6 +16,7 @@ use crate::editor::Editor;
 use crate::hardware::wide;
 use crate::session::Session;
 use crate::settings::Settings;
+use crate::status::Status;
 
 fn label(mode: Curve) -> &'static str {
     match mode {
@@ -26,13 +27,39 @@ fn label(mode: Curve) -> &'static str {
     }
 }
 
-fn tooltip(mode: Curve) -> String {
-    format!("padfan – {}", label(mode))
+fn other(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
 }
 
-fn icon() -> io::Result<Icon> {
-    // build.rs embeds this resource at each notification-area size.
-    Icon::from_resource(1, None).map_err(|error| io::Error::other(error.to_string()))
+/// The notification-area icon and the menu items that change while running.
+struct Shell {
+    tray: TrayIcon,
+    icons: [Icon; 2],
+    status: MenuItem,
+    modes: [CheckMenuItem; 4],
+    shown: Option<(String, bool)>,
+}
+
+impl Shell {
+    fn refresh(&mut self, mode: Curve, status: &Status) {
+        for (item, candidate) in self.modes.iter().zip(Curve::ALL) {
+            item.set_checked(candidate == mode);
+        }
+        let line = status.line();
+        if self.status.text() != line {
+            self.status.set_text(line);
+        }
+        let next = (status.tooltip(label(mode)), status.fault.is_some());
+        if self.shown.as_ref() == Some(&next) {
+            return;
+        }
+        // Explorer rejects updates while it starts or restarts. Leave `shown`
+        // unchanged then, so the next timer tick tries again.
+        let icon = self.icons[usize::from(next.1)].clone();
+        if self.tray.set_tooltip(Some(&next.0)).is_ok() && self.tray.set_icon(Some(icon)).is_ok() {
+            self.shown = Some(next);
+        }
+    }
 }
 
 fn show_error(error: &str) {
@@ -84,14 +111,6 @@ fn apply(
     Ok(())
 }
 
-fn refresh(tray: &TrayIcon, items: &[CheckMenuItem; 4], mode: Curve) -> io::Result<()> {
-    for (item, candidate) in items.iter().zip(Curve::ALL) {
-        item.set_checked(candidate == mode);
-    }
-    tray.set_tooltip(Some(tooltip(mode)))
-        .map_err(|error| io::Error::other(error.to_string()))
-}
-
 /// Runs the tray and native editor on the current thread with one controller worker.
 ///
 /// # Arguments
@@ -117,40 +136,61 @@ fn refresh(tray: &TrayIcon, items: &[CheckMenuItem; 4], mode: Curve) -> io::Resu
 /// at compile time. Worker panics are reported as errors when joining the worker.
 pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) -> io::Result<()> {
     let editor = Editor::new()?;
-    let items =
+    let mut sample = Status::default();
+    let status_item = MenuItem::new(sample.line(), false, None);
+    let modes =
         Curve::ALL.map(|mode| CheckMenuItem::new(label(mode), true, mode == settings.mode, None));
     let edit = MenuItem::new("Edit custom curve…", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
     menu.append_items(&[
-        &items[0],
-        &items[1],
-        &items[2],
-        &items[3],
+        &status_item,
+        &PredefinedMenuItem::separator(),
+        &modes[0],
+        &modes[1],
+        &modes[2],
+        &modes[3],
         &PredefinedMenuItem::separator(),
         &edit,
         &quit,
     ])
-    .map_err(|error| io::Error::other(error.to_string()))?;
+    .map_err(other)?;
+    // build.rs embeds the normal and warning icons at each notification-area size.
+    let icons = [
+        Icon::from_resource(1, None).map_err(other)?,
+        Icon::from_resource(2, None).map_err(other)?,
+    ];
     let tray = TrayIconBuilder::new()
         .with_id("padfan")
         .with_menu(Box::new(menu))
-        .with_tooltip(tooltip(settings.mode))
+        .with_tooltip(sample.tooltip(label(settings.mode)))
         .with_menu_on_left_click(true)
         .with_menu_on_right_click(true)
-        .with_icon(icon()?)
+        .with_icon(icons[0].clone())
         .build()
-        .map_err(|error| io::Error::other(error.to_string()))?;
+        .map_err(other)?;
+    let mut shell = Shell {
+        tray,
+        icons,
+        status: status_item,
+        modes,
+        shown: None,
+    };
     let _timer = PollTimer::new()?;
 
     // All GUI creation completed before the only thread allowed to write the pad starts.
     let (updates, receiver) = mpsc::channel();
+    let (sender, statuses) = mpsc::channel();
+    let link = controller::Link {
+        updates: receiver,
+        status: sender,
+    };
     let mode = settings.mode;
     let points = settings.points(mode);
     let worker_session = Arc::clone(&session);
     let worker = thread::Builder::new()
         .name("padfan-controller".into())
-        .spawn(move || controller::run_updates(worker_session, mode, points, receiver))?;
+        .spawn(move || controller::run_updates(worker_session, mode, points, link))?;
 
     // Keep the sender alive only while the tray is running. Every loop exit below
     // reaches the common drop-and-join path, including a message-loop error.
@@ -183,18 +223,14 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                     }
                     continue;
                 }
-                for (item, mode) in items.iter().zip(Curve::ALL) {
-                    if event.id() == item.id() {
-                        if settings.mode != mode {
-                            let mut next = settings.clone();
-                            next.mode = mode;
-                            if let Err(error) = apply(&mut settings, next, &path, &updates) {
-                                show_error(&error.to_string());
-                            }
-                        }
-                        // CheckMenuItem can toggle itself even on the already selected mode.
-                        refresh(&tray, &items, settings.mode)?;
-                        break;
+                let mut choices = shell.modes.iter().zip(Curve::ALL);
+                if let Some((_, mode)) = choices.find(|(item, _)| event.id() == item.id())
+                    && settings.mode != mode
+                {
+                    let mut next = settings.clone();
+                    next.mode = mode;
+                    if let Err(error) = apply(&mut settings, next, &path, &updates) {
+                        show_error(&error.to_string());
                     }
                 }
             }
@@ -207,27 +243,26 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                         next.mode = Curve::Custom;
                         next.custom = points;
                         match apply(&mut settings, next, &path, &updates) {
-                            Ok(()) => {
-                                editor.hide();
-                                refresh(&tray, &items, settings.mode)?;
-                            }
+                            Ok(()) => editor.hide(),
                             Err(error) => editor.error(&error.to_string()),
                         }
                     }
                 }
             }
+
+            if let Some(next) = statuses.try_iter().last() {
+                sample = next;
+            }
+            // Also restores the check mark that clicking the selected mode toggles off.
+            shell.refresh(settings.mode, &sample);
         }
         Ok(())
     })();
 
     drop(updates);
     editor.hide();
-    let worker_result = worker
+    worker
         .join()
-        .unwrap_or_else(|_| Err(io::Error::other("controller worker panicked")));
-    if let Err(error) = worker_result {
-        let _ = tray.set_tooltip(Some("padfan – controller error"));
-        return Err(error);
-    }
+        .unwrap_or_else(|_| Err(io::Error::other("controller worker panicked")))?;
     loop_result
 }
