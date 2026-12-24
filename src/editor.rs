@@ -606,6 +606,12 @@ fn focus(window: HWND, row: usize, column: usize) {
     }
 }
 
+/// Selects the point in a row whose control received the focus.
+fn select(window: HWND, row: usize) {
+    with(|state| state.selected = Some(state.first + row));
+    refresh(window);
+}
+
 fn add(window: HWND) {
     edit(window, |state| {
         // While the table is invalid, the curve to split isn't the one it shows.
@@ -696,15 +702,14 @@ unsafe extern "system" fn procedure(
                 (CANCEL, BN_CLICKED) => close(window),
                 (ADD, BN_CLICKED) => add(window),
                 _ => match (cell(id), notice) {
-                    (Some((row, REMOVE)), BN_CLICKED) => {
+                    // With BS_NOTIFY, a quick second click arrives as a double-click.
+                    (Some((row, REMOVE)), BN_CLICKED | BN_DBLCLK) => {
                         edit(window, |state| state.remove(state.first + row));
                     }
+                    (Some((row, REMOVE)), BN_SETFOCUS) => select(window, row),
                     (Some((_, REMOVE)), _) => {}
                     (Some((row, column)), EN_CHANGE) => read_field(window, row, column),
-                    (Some((row, _)), EN_SETFOCUS) => {
-                        with(|state| state.selected = Some(state.first + row));
-                        refresh(window);
-                    }
+                    (Some((row, _)), EN_SETFOCUS) => select(window, row),
                     (Some(_), EN_KILLFOCUS) => refresh(window),
                     _ => {}
                 },
@@ -858,7 +863,8 @@ impl Editor {
                 // SAFETY: the new edit control belongs to this window.
                 unsafe { SendMessageW(item(window, id), EM_LIMITTEXT, 8, 0) };
             }
-            editor.child("BUTTON", "Remove point", 0, cell_id(row, REMOVE))?;
+            let id = cell_id(row, REMOVE);
+            editor.child("BUTTON", "Remove point", BS_NOTIFY as u32, id)?;
         }
         editor.child("BUTTON", "Add point", 0, ADD)?;
         editor.child("BUTTON", "Save", BS_DEFPUSHBUTTON as u32, SAVE)?;
@@ -1066,11 +1072,24 @@ mod tests {
         assert_eq!(text(speed), "1500");
         with(|state| assert_eq!(state.points, points));
 
+        // Every control in a row selects its point, including the Remove button.
+        for (row, column) in [(0, TEMPERATURE), (3, REMOVE), (2, SPEED), (1, REMOVE)] {
+            focus(window, row, column);
+            with(|state| assert_eq!(state.selected, Some(state.first + row)));
+        }
+
         // Closing during a drag must give the mouse back.
-        let press = Area::new(GRAPH.x + 40.0, GRAPH.y + 10.0, 432.0, 294.0);
-        let y = press.y + (2700.0 - 1500.0) / 2200.0 * press.height;
-        let scale = scale(window);
-        let position = ((y * scale) as isize) << 16 | (press.x * scale) as isize;
+        let (x, y) = with(|state| {
+            let mut places =
+                (0..WIDTH as i16).flat_map(|x| (0..HEIGHT as i16).map(move |y| (x, y)));
+            let on_point = |&(x, y): &(i16, i16)| {
+                let hit = state.graph.hit(&state.points, f32::from(x), f32::from(y));
+                hit == Some(0)
+            };
+            places.find(on_point).unwrap()
+        });
+        let pixels = |value| (f32::from(value) * scale(window)) as isize;
+        let position = pixels(y) << 16 | pixels(x);
         // SAFETY: the window is live, and reading the capture needs no arguments.
         unsafe {
             SendMessageW(window, WM_LBUTTONDOWN, 0, position);
