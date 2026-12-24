@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::Controls::{
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_A, VK_CONTROL,
-    VK_DELETE, VK_DOWN, VK_SHIFT, VK_TAB, VK_UP,
+    VK_DELETE, VK_DOWN, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -448,6 +448,14 @@ fn edit(window: HWND, change: impl FnOnce(&mut State)) {
     write_table(window);
 }
 
+fn is_button(window: HWND, control: HWND) -> bool {
+    // SAFETY: the control belongs to this thread, and this query changes nothing.
+    unsafe {
+        IsChild(window, control) != 0
+            && SendMessageW(control, WM_GETDLGCODE, 0, 0) & DLGC_BUTTON as LRESULT != 0
+    }
+}
+
 /// Focuses a table control and selects its text, as the Tab key does.
 fn focus(window: HWND, row: usize, column: usize) {
     let control = item(window, cell_id(row, column));
@@ -786,21 +794,32 @@ impl Editor {
 
     /// Offers `message` to the visible editor before normal message dispatch.
     ///
-    /// Handles Ctrl+A and the Up and Down arrows in a field, Delete for a point
-    /// selected on the graph, and keyboard navigation between controls.
+    /// Handles Ctrl+A and the Up and Down arrows in a field, Enter on a button, Delete
+    /// for a point selected on the graph, and keyboard navigation between controls.
     ///
     /// # Returns
     ///
     /// `true` if the editor handled the message, or `false` otherwise.
     pub(crate) fn handle_message(&self, message: &MSG) -> bool {
+        // SAFETY: the window belongs to this editor and thread.
+        let visible = unsafe { IsWindowVisible(self.window) } != 0;
+        visible && self.navigate(message)
+    }
+
+    /// Does what [`Self::handle_message`] describes, whether or not the editor is visible.
+    fn navigate(&self, message: &MSG) -> bool {
         // SAFETY: the editor and current message remain valid throughout this call.
         unsafe {
-            if IsWindowVisible(self.window) == 0 {
-                return false;
-            }
             if message.message == WM_KEYDOWN {
                 let held = |key| GetKeyState(i32::from(key)) < 0;
-                match (message.wParam as u16, cell(GetDlgCtrlID(message.hwnd))) {
+                let id = GetDlgCtrlID(message.hwnd);
+                match (message.wParam as u16, cell(id)) {
+                    // IsDialogMessage presses the default button, which is the focused one
+                    // only if its own navigation moved the focus there. Otherwise it saves.
+                    (VK_RETURN, _) if is_button(self.window, message.hwnd) => {
+                        SendMessageW(self.window, WM_COMMAND, id as _, message.hwnd as _);
+                        return true;
+                    }
                     (VK_A, Some((row, column))) if held(VK_CONTROL) => {
                         focus(self.window, row, column);
                         return true;
@@ -887,7 +906,7 @@ impl Drop for Editor {
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_UNDO};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetKeyboardState};
 
     #[test]
     fn hidden_window_follows_its_points() {
@@ -915,6 +934,32 @@ mod tests {
         unsafe { SendMessageW(speed, EM_UNDO, 0, 0) };
         assert_eq!(text(speed), "1500");
         with(|state| assert_eq!(state.points, points));
+
+        // Shift+Tab scrolls back to the first point's Remove button. Enter presses it,
+        // while Enter in a field saves the curve.
+        let press = |control: HWND, key: u16, shift: bool| {
+            let mut keys = [0; 256];
+            keys[usize::from(VK_SHIFT)] = if shift { 0x80 } else { 0 };
+            let message = MSG {
+                hwnd: control,
+                message: WM_KEYDOWN,
+                wParam: key.into(),
+                ..Default::default()
+            };
+            // SAFETY: the array covers every virtual key.
+            unsafe { SetKeyboardState(keys.as_ptr()) };
+            assert!(editor.navigate(&message));
+            // SAFETY: reading the focus needs no arguments.
+            unsafe { GetFocus() }
+        };
+        focus(window, 0, TEMPERATURE);
+        let button = press(item(window, cell_id(0, TEMPERATURE)), VK_TAB, true);
+        assert_eq!(button, item(window, cell_id(0, REMOVE)));
+        press(button, VK_RETURN, false);
+        assert!(editor.take_points().is_none());
+        with(|state| assert_eq!(state.points, points[1..]));
+        press(speed, VK_RETURN, false);
+        assert_eq!(editor.take_points().as_deref(), Some(&points[1..]));
 
         // Every control in a row selects its point, including the Remove button.
         for (row, column) in [(0, TEMPERATURE), (3, REMOVE), (2, SPEED), (1, REMOVE)] {
