@@ -74,6 +74,8 @@ Say what will happen, then get their answers in one message:
 - Quitting padfan leaves the fan at its last speed. The pad's own fan button changes
   it; holding that button for three seconds stops the fan.
 - padfan is built from source, and the checkout is kept for later updates.
+- A running padfan is stopped while you test the new build, and the installed copy is
+  started at the end.
 
 Always ask whether to go ahead. For an update, say which copy you will replace. If you
 are not already in a checkout, ask where to keep it. For a new install, also ask which
@@ -105,7 +107,8 @@ if ($?) {
 ```
 
 In an existing checkout, run `git pull --ff-only` instead of `git clone` and leave out
-`cd padfan`. If the pull fails or there are uncommitted changes, ask the user what to do.
+`cd padfan`. If `git status --short` lists changes beforehand, or the pull fails, ask the
+user what to do.
 
 Continue only if this prints a version. A failed build leaves any older `padfan.exe` in
 `target\release`, so never install that file after an error.
@@ -115,6 +118,7 @@ Continue only if this prints a version. A failed build leaves any older `padfan.
 | `link.exe` not found | The Visual C++ build tools are missing. Ask the user to install them. |
 | A package needs a newer `rustc` | Ask whether you may run `rustup update stable`. |
 | `padfan.exe` can't be replaced | padfan is running from this checkout. Ask the user to choose **Quit**, then build again. |
+| Anything else | Stop and show the user the error. |
 
 ## 4. Test it before installing
 
@@ -137,18 +141,19 @@ temperature` although the driver is present suggests that this model doesn't rep
 CPU temperature. padfan would then never change the fan speed, but would still turn
 off the pad's lights.
 
-If you stopped a running copy for an update that you now can't finish, start it again as
-in step 6.
+If you stopped a running copy and now can't finish, start that copy again with the
+arguments it had in step 1.
 
 ## 5. Install
 
-For a new install, choose the location. For an update, keep `$exe` from step 1:
+An update keeps `$exe` from step 1. Only for a new install, set it to the default
+location:
 
 ```powershell
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
 ```
 
-Then copy the new build there:
+Either way, copy the new build there:
 
 ```powershell
 New-Item -ItemType Directory -Path (Split-Path $exe) -Force | Out-Null
@@ -156,8 +161,8 @@ if ($exe -ne $new) { Copy-Item -LiteralPath $new -Destination $exe -Force -Error
 & $exe --version | Out-Host
 ```
 
-For an update, continue with step 6. Don't create a settings file: without one, padfan
-uses its default mode, Aggressive, and that may be what the user has been running.
+An update skips the rest of this step. Don't create a settings file for it: without one,
+padfan uses its default mode, Aggressive, and that may be what the user has been running.
 
 For a new install, save the chosen mode, unless there are settings from an earlier one:
 
@@ -178,8 +183,8 @@ Keep the `ascii` encoding: padfan rejects a file that starts with a byte-order m
 settings from an earlier install were kept and their mode isn't the one the user chose,
 tell them; they can switch from the tray icon.
 
-If the user wants padfan to start at sign-in, add the entry that **Start at sign-in** in
-the tray controls:
+If the user of a new install wants padfan to start at sign-in, add the entry that
+**Start at sign-in** in the tray controls:
 
 ```powershell
 Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name padfan -Value "`"$exe`""
@@ -193,12 +198,13 @@ If you noted arguments in step 1, pass them too, for example with
 ```powershell
 Start-Process -FilePath $exe -WindowStyle Hidden
 Start-Sleep -Seconds 5
-Get-Process padfan | Select-Object Id, Path | Format-List
+(Get-CimInstance Win32_Process -Filter "Name='padfan.exe'").CommandLine
 ```
 
-Expect one process, running from `$exe`. Then repeat the `padfan at sign-in` part of
-step 1. If padfan should start at sign-in, it must show one entry, for `$exe`;
-otherwise it must show none.
+Expect one line, with `$exe` and any arguments you passed. Then repeat the
+`padfan at sign-in` part of step 1. For an update, it must show what it showed before.
+For a new install, it must show one entry, for `$exe`, or none if the user didn't want
+one.
 
 That shows padfan started, not that it controls the fan. Ask the user to click the fan
 icon in the notification area, which may be under **Show hidden icons**, and tell you
