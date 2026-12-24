@@ -658,12 +658,7 @@ fn mouse(window: HWND, message: u32, lparam: LPARAM) {
                 state.graph.drag(&mut state.points, index, x, y);
             }
         }),
-        WM_LBUTTONUP => {
-            if with(|state| std::mem::take(&mut state.dragging)) {
-                // SAFETY: this thread captured the mouse when dragging began.
-                unsafe { ReleaseCapture() };
-            }
-        }
+        WM_LBUTTONUP => stop_dragging(),
         WM_RBUTTONUP => edit(window, |state| {
             if let Some(index) = state.graph.hit(&state.points, x, y) {
                 state.remove(index);
@@ -673,11 +668,17 @@ fn mouse(window: HWND, message: u32, lparam: LPARAM) {
     }
 }
 
+fn stop_dragging() {
+    if with(|state| std::mem::take(&mut state.dragging)) {
+        // SAFETY: this thread captured the mouse when dragging began.
+        unsafe { ReleaseCapture() };
+    }
+}
+
 fn close(window: HWND) {
-    with(|state| {
-        state.saving = false;
-        state.dragging = false;
-    });
+    // Esc can close the editor while the mouse button is still down.
+    stop_dragging();
+    with(|state| state.saving = false);
     let _ = set_visible(window, false);
 }
 
@@ -1036,6 +1037,7 @@ impl Drop for Editor {
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_UNDO};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
 
     #[test]
     fn hidden_window_follows_its_points() {
@@ -1063,6 +1065,19 @@ mod tests {
         unsafe { SendMessageW(speed, EM_UNDO, 0, 0) };
         assert_eq!(text(speed), "1500");
         with(|state| assert_eq!(state.points, points));
+
+        // Closing during a drag must give the mouse back.
+        let press = Area::new(GRAPH.x + 40.0, GRAPH.y + 10.0, 432.0, 294.0);
+        let y = press.y + (2700.0 - 1500.0) / 2200.0 * press.height;
+        let scale = scale(window);
+        let position = ((y * scale) as isize) << 16 | (press.x * scale) as isize;
+        // SAFETY: the window is live, and reading the capture needs no arguments.
+        unsafe {
+            SendMessageW(window, WM_LBUTTONDOWN, 0, position);
+            assert_eq!(GetCapture(), window);
+            SendMessageW(window, WM_CLOSE, 0, 0);
+            assert!(GetCapture().is_null());
+        }
     }
 
     fn opened(points: &[Point]) -> State {
