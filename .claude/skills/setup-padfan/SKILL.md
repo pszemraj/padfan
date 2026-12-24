@@ -26,10 +26,21 @@ Get-PnpDevice -PresentOnly |
     Where-Object { $_.FriendlyName -like 'ASUS System Control Interface*' -or $_.InstanceId -like 'USB\VID_1532&PID_0F43*' } |
     Select-Object Status, FriendlyName, InstanceId | Format-List
 Get-Process |
-    Where-Object { $_.ProcessName -match 'synapse|^RazerAppEngine$|^fancontrol$|^openblade|^r-helper|^padfan$' } |
+    Where-Object { $_.ProcessName -match 'synapse|^RazerAppEngine$|^fancontrol$|^openblade|^r-helper' } |
     Select-Object ProcessName, Id, Path | Format-List
 Get-Command git, cargo -ErrorAction SilentlyContinue | Select-Object Name, Source | Format-List
 if (Get-Command rustc -ErrorAction SilentlyContinue) { rustc -vV }
+
+'padfan at sign-in:'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'padfan.lnk'
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').padfan
+if (Test-Path -LiteralPath $shortcut) {
+    (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut) | Select-Object TargetPath, Arguments | Format-List
+}
+'padfan running:'
+(Get-CimInstance Win32_Process -Filter "Name='padfan.exe'").CommandLine
+'padfan in the default location:'
+Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe')
 ```
 
 Work down this table. Whenever the user has to change something, run the check again
@@ -43,7 +54,17 @@ afterwards.
 | No device with `VID_1532&PID_0F43` | Ask the user to connect the pad's USB cable and power adapter and press its power button. Other cooling pads are not supported. |
 | Synapse, RazerAppEngine, FanControl, OpenBlade or R-Helper is running | Ask the user to quit it. padfan won't run beside it. |
 | Git or cargo is missing, or the `host` line is not `x86_64-pc-windows-msvc` | Ask the user to install [Git](https://git-scm.com/downloads/win) or [Rust](https://rustup.rs/) with the MSVC toolchain and Visual C++ build tools. |
-| padfan is running | This is an update. Note its path, and keep the user's mode and sign-in setting. |
+
+Then decide whether this is a new install or an update. The installed copy is the first
+of these that exists:
+
+1. the one that starts at sign-in;
+2. the one that is running, unless it is in a checkout's `target` folder;
+3. the one in the default location.
+
+If there is one, this is an update. Set `$exe` to its path and note any arguments after
+the path, such as `--config`. Update that copy where it is, and leave the user's
+settings and sign-in setting alone.
 
 ## 2. Ask the user once
 
@@ -54,9 +75,9 @@ Say what will happen, then get their answers in one message:
   it; holding that button for three seconds stops the fan.
 - padfan is built from source, and the checkout is kept for later updates.
 
-Ask whether to go ahead and where to keep the checkout, unless you are already in one.
-For a new install, also ask which mode to start in and whether padfan should start when
-they sign in:
+Always ask whether to go ahead. For an update, say which copy you will replace. If you
+are not already in a checkout, ask where to keep it. For a new install, also ask which
+mode to start in and whether padfan should start when they sign in:
 
 | Mode | Fan speed |
 | --- | --- |
@@ -71,16 +92,23 @@ They can switch modes or draw their own curve later from the tray icon.
 In the directory the user chose:
 
 ```powershell
+$new = $null
 git clone https://github.com/pszemraj/padfan.git
-cd padfan
-cargo build --release
-$new = (Resolve-Path .\target\release\padfan.exe).Path
-& $new --version | Out-Host
+if ($?) {
+    cd padfan
+    cargo build --release
+    if ($?) {
+        $new = (Resolve-Path .\target\release\padfan.exe).Path
+        & $new --version | Out-Host
+    }
+}
 ```
 
-In an existing checkout, skip the first two lines. For an update, run
-`git pull --ff-only` in their place; if that fails or there are uncommitted changes,
-ask the user what to do.
+In an existing checkout, run `git pull --ff-only` instead of `git clone` and leave out
+`cd padfan`. If the pull fails or there are uncommitted changes, ask the user what to do.
+
+Continue only if this prints a version. A failed build leaves any older `padfan.exe` in
+`target\release`, so never install that file after an error.
 
 | Build error | What to do |
 | --- | --- |
@@ -109,19 +137,29 @@ temperature` although the driver is present suggests that this model doesn't rep
 CPU temperature. padfan would then never change the fan speed, but would still turn
 off the pad's lights.
 
-If you stopped a running copy for an update that you now can't finish, start it again:
-`Start-Process -FilePath '<path from step 1>' -WindowStyle Hidden`.
+If you stopped a running copy for an update that you now can't finish, start it again as
+in step 6.
 
-## 5. Install and configure
+## 5. Install
+
+For a new install, choose the location. For an update, keep `$exe` from step 1:
 
 ```powershell
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\padfan'
-$exe = Join-Path $installDir 'padfan.exe'
-New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-Copy-Item -LiteralPath $new -Destination $exe -Force
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
 ```
 
-Save the chosen mode, unless the user already has settings:
+Then copy the new build there:
+
+```powershell
+New-Item -ItemType Directory -Path (Split-Path $exe) -Force | Out-Null
+if ($exe -ne $new) { Copy-Item -LiteralPath $new -Destination $exe -Force -ErrorAction Stop }
+& $exe --version | Out-Host
+```
+
+For an update, continue with step 6. Don't create a settings file: without one, padfan
+uses its default mode, Aggressive, and that may be what the user has been running.
+
+For a new install, save the chosen mode, unless there are settings from an earlier one:
 
 ```powershell
 $mode = 'quiet'   # the user's choice
@@ -140,19 +178,17 @@ Keep the `ascii` encoding: padfan rejects a file that starts with a byte-order m
 settings from an earlier install were kept and their mode isn't the one the user chose,
 tell them; they can switch from the tray icon.
 
-For a new install, if the user wants padfan to start at sign-in:
+If the user wants padfan to start at sign-in, add the entry that **Start at sign-in** in
+the tray controls:
 
 ```powershell
-$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'padfan.lnk'
-if (-not (Test-Path -LiteralPath $shortcut)) {
-    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name padfan -Value "`"$exe`""
-}
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name padfan -Value "`"$exe`""
 ```
 
-This is the entry that **Start at sign-in** in the tray controls. A `padfan.lnk` from
-version 0.1.0 already does the same job, and having both would start padfan twice.
-
 ## 6. Start it and confirm
+
+If you noted arguments in step 1, pass them too, for example with
+`-ArgumentList '--config "D:\fan\settings.txt"'`:
 
 ```powershell
 Start-Process -FilePath $exe -WindowStyle Hidden
@@ -160,9 +196,13 @@ Start-Sleep -Seconds 5
 Get-Process padfan | Select-Object Id, Path | Format-List
 ```
 
-Expect one process, running from `$exe`. That shows padfan started, not that it
-controls the fan. Ask the user to click the fan icon in the notification area, which
-may be under **Show hidden icons**, and tell you what the panel says:
+Expect one process, running from `$exe`. Then repeat the `padfan at sign-in` part of
+step 1. If padfan should start at sign-in, it must show one entry, for `$exe`;
+otherwise it must show none.
+
+That shows padfan started, not that it controls the fan. Ask the user to click the fan
+icon in the notification area, which may be under **Show hidden icons**, and tell you
+what the panel says:
 
 - A CPU temperature and a fan target mean it is working.
 - For a warning, look it up in the
