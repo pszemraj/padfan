@@ -190,8 +190,13 @@ impl Graph {
         Some(index)
     }
 
-    /// Adds a point on the curve's line, in the middle of the widest temperature gap
+    /// Adds a point on the curve's line, near the middle of the widest temperature gap
     /// that has room for a whole degree.
+    ///
+    /// Speeds are whole numbers, so the point can be up to 1 RPM off the line. That is
+    /// enough to round a nearby demand differently, so this picks the whole degree closest
+    /// to the middle that leaves the demand for every sensor reading unchanged. If there is
+    /// none, it picks the middle.
     ///
     /// `points` is a valid curve, updated in place and still valid afterwards.
     ///
@@ -203,19 +208,35 @@ impl Graph {
     ///
     /// Each window holds exactly two points, so indexing always succeeds.
     pub(crate) fn split(points: &mut Vec<Point>) -> Option<usize> {
-        let (_, index, celsius) = points
+        let (index, low, middle, high) = points
             .windows(2)
             .enumerate()
             .filter_map(|(index, pair)| {
                 let (low, high) = (pair[0].0, pair[1].0);
                 // If any whole degree lies between two points, this one does.
                 let middle = f64::midpoint(low, high).round();
-                (low < middle && middle < high).then_some((high - low, index + 1, middle))
+                (low < middle && middle < high).then_some((index + 1, low, middle, high))
             })
-            .max_by(|a, b| a.0.total_cmp(&b.0))?;
-        // Rounding to a demand here would bend the line and change nearby speeds.
-        let rpm = exact(points, celsius).round() as u16;
-        points.insert(index, (celsius, rpm));
+            .max_by(|a, b| (a.3 - a.1).total_cmp(&(b.3 - b.1)))?;
+        let mut degrees: Vec<f64> = (1..=125)
+            .map(f64::from)
+            .filter(|&celsius| low < celsius && celsius < high)
+            .collect();
+        degrees.sort_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs()));
+        let with = |point| {
+            let mut points = points.clone();
+            points.insert(index, point);
+            points
+        };
+        let before = demands(points);
+        *points = degrees
+            .into_iter()
+            .flat_map(|celsius| {
+                let rpm = exact(points, celsius);
+                [rpm.round(), rpm.floor(), rpm.ceil()].map(|rpm| with((celsius, rpm as u16)))
+            })
+            .find(|points| demands(points) == before)
+            .unwrap_or_else(|| with((middle, exact(points, middle).round() as u16)));
         Some(index)
     }
 
@@ -296,6 +317,13 @@ impl Graph {
             Mark::Reading(None) => {}
         }
     }
+}
+
+/// Lists a valid curve's demand for every whole degree the CPU sensor can report.
+fn demands(points: &[Point]) -> Vec<u16> {
+    (1..=125)
+        .map(|celsius| interpolate(points, f64::from(celsius)))
+        .collect()
 }
 
 /// Finds the whole degrees between a point's neighbours, or up to `limits` at the ends.
@@ -403,6 +431,8 @@ mod tests {
             (Curve::Medium.points(), 1, (65.0, 1600)),
             // The new speed lies between two demands: 1025 RPM would round to 1050.
             (&[(40.0, 1000), (50.0, 1050)], 1, (45.0, 1025)),
+            // At 73 °C, the line lies between 1558 and 1559 RPM. Either would change a demand.
+            (&[(40.0, 1000), (105.0, 2100)], 1, (74.0, 1575)),
             // The widest gap holds no whole degree, but the first one does.
             (
                 &[(40.75, 1000), (41.25, 1500), (41.9, 2000)],
@@ -413,9 +443,18 @@ mod tests {
             let mut points = start.to_vec();
             assert_eq!(Graph::split(&mut points), Some(index));
             assert_eq!(points[index], added);
-            for celsius in (30..=110).map(f64::from) {
-                let expected = interpolate(start, celsius);
-                assert_eq!(interpolate(&points, celsius), expected, "{celsius} °C");
+            assert_eq!(demands(&points), demands(start));
+        }
+        for low in (30..60).step_by(7) {
+            for high in (70..=110).step_by(5) {
+                for rpm in (500..=2700).step_by(50) {
+                    let start = [(f64::from(low), 1000), (f64::from(high), rpm)];
+                    let mut points = start.to_vec();
+                    while points.len() < 5 {
+                        Graph::split(&mut points);
+                        assert_eq!(demands(&points), demands(&start), "{points:?}");
+                    }
+                }
             }
         }
         let mut full = vec![(40.0, 1000), (41.0, 1100), (41.5, 1200)];

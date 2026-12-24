@@ -80,7 +80,7 @@ from the tray panel or menu to open the editor:
 | Action | On the graph | In the table |
 | --- | --- | --- |
 | Change a point | Drag it. It snaps to 1°C and 50 RPM and stops at its neighbours. | Type a value, or press Up or Down to step by 1°C or 50 RPM. |
-| Add a point | Double-click an empty spot. | **Add point** splits the widest gap between temperatures. |
+| Add a point | Double-click an empty spot. | **Add point** splits the widest gap between temperatures without changing the fan targets. |
 | Remove a point | Right-click it, or select it and press Delete. | Choose × on its row. |
 
 The graph and table stay in step, and the selected point is highlighted in both. The
