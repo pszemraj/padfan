@@ -89,7 +89,8 @@ range. It shows nine points at a time; scroll or press Tab to reach the rest.
 
 A curve needs at least two points, with increasing temperatures from 1–125°C and
 speeds from 500–2700 RPM. The editor outlines and explains an invalid value as you
-type and enables **Save** once it is fixed. **Save** or Enter stores the points,
+type, and enables **Save** and **Add point** once it is fixed. Until then it keeps what
+you typed while you change other points. **Save** or Enter stores the points,
 selects Custom and applies it in the running app. **Cancel**, Esc or closing the
 editor discards unsaved changes.
 
@@ -167,12 +168,20 @@ To update an installed copy, choose **Quit**, then rebuild and replace the insta
 executable from PowerShell in the checkout:
 
 ```powershell
-git pull --ff-only
-cargo build --release
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
-Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
-Start-Process -FilePath $exe -WindowStyle Hidden
+& {
+    git pull --ff-only
+    if (-not $?) { return }
+    cargo build --release
+    if (-not $?) { return }
+    $exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
+    Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force -ErrorAction Stop
+    Start-Process -FilePath $exe -WindowStyle Hidden
+}
 ```
+
+If you installed it somewhere else, change `$exe`. If a step fails, the rest is skipped
+and the installed copy stays as it was: fix the error and repeat the commands, or start
+that copy again to keep using it.
 
 To disable sign-in launch, turn off **Start at sign-in** in the tray panel or menu.
 
