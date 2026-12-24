@@ -1,3 +1,5 @@
+//! Embeds the application manifest and the icons drawn from `docs/assets/icon.svg`.
+
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Resolvers, Tree};
 use std::io;
