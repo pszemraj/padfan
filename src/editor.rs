@@ -606,6 +606,9 @@ unsafe extern "system" fn procedure(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP => {
             mouse(window, message, lparam);
         }
+        // Dragging focuses the window and moves the selected point. Once the focus goes to
+        // a control, the selection can be another point.
+        WM_KILLFOCUS => stop_dragging(),
         WM_CAPTURECHANGED => with(|state| state.dragging = false),
         WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
             let palette = theme::palette();
@@ -967,7 +970,8 @@ mod tests {
             with(|state| assert_eq!(state.selected, Some(state.first + row)));
         }
 
-        // Closing during a drag must give the mouse back.
+        // A drag ends, giving the mouse back, when a control takes the focus or the editor
+        // closes. The mouse must not go on to move the newly selected point.
         let (x, y) = with(|state| {
             let mut places =
                 (0..WIDTH as i16).flat_map(|x| (0..HEIGHT as i16).map(move |y| (x, y)));
@@ -979,12 +983,23 @@ mod tests {
         });
         let pixels = |value| (f32::from(value) * scale(window)) as isize;
         let position = pixels(y) << 16 | pixels(x);
-        // SAFETY: the window is live, and reading the capture needs no arguments.
-        unsafe {
-            SendMessageW(window, WM_LBUTTONDOWN, 0, position);
-            assert_eq!(GetCapture(), window);
-            SendMessageW(window, WM_CLOSE, 0, 0);
-            assert!(GetCapture().is_null());
+        let leave: [&dyn Fn(); 2] = [
+            &|| focus(window, 3, SPEED),
+            // SAFETY: the window is live.
+            &|| unsafe {
+                SendMessageW(window, WM_CLOSE, 0, 0);
+            },
+        ];
+        for leave in leave {
+            // SAFETY: the window is live, and reading the capture needs no arguments.
+            unsafe {
+                SendMessageW(window, WM_LBUTTONDOWN, 0, position);
+                assert_eq!(GetCapture(), window);
+                leave();
+                assert!(GetCapture().is_null());
+                SendMessageW(window, WM_MOUSEMOVE, 0, position + pixels(9));
+            }
+            with(|state| assert_eq!(state.points, points[1..]));
         }
     }
 }
