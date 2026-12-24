@@ -143,6 +143,24 @@ fn leave(window: HWND) {
     }
 }
 
+/// Finds the panel's top-left corner, beside the icon and inside the work area.
+///
+/// The icon may be in the taskbar on any edge, or in the overflow area well above it.
+/// A panel larger than the work area keeps its top left visible, where the status is.
+fn place(icon: RECT, work: RECT, (width, height): (i32, i32), margin: i32) -> (i32, i32) {
+    let x = i32::midpoint(icon.left, icon.right) - width / 2;
+    let lower_half = i32::midpoint(icon.top, icon.bottom) > i32::midpoint(work.top, work.bottom);
+    let y = if lower_half {
+        icon.top - height - margin
+    } else {
+        icon.bottom + margin
+    };
+    (
+        x.min(work.right - width - margin).max(work.left + margin),
+        y.min(work.bottom - height - margin).max(work.top + margin),
+    )
+}
+
 fn mouse_pressed() -> bool {
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
         .into_iter()
@@ -471,7 +489,7 @@ impl Panel {
     ///
     /// # Panics
     ///
-    /// The only divisor is a nonzero constant, so positioning cannot panic.
+    /// The only divisor is a nonzero constant, so scaling cannot panic.
     pub(crate) fn show(&self, icon: RECT) {
         // SAFETY: outputs are writable, structures carry their size, and the panel
         // window belongs to this thread.
@@ -491,18 +509,8 @@ impl Panel {
                 state.focused = None;
             });
             let pixels = |value: f32| (value * scale).round() as i32;
-            let (width, height, margin) = (pixels(WIDTH), pixels(HEIGHT), pixels(12.0));
-            let work = info.rcWork;
-            let center = i32::midpoint(icon.left, icon.right);
-            let x = (center - width / 2)
-                .min(work.right - width - margin)
-                .max(work.left + margin);
-            let above = i32::midpoint(icon.top, icon.bottom) > i32::midpoint(work.top, work.bottom);
-            let y = if above {
-                icon.top.min(work.bottom) - height - margin
-            } else {
-                icon.bottom.max(work.top) + margin
-            };
+            let (width, height) = (pixels(WIDTH), pixels(HEIGHT));
+            let (x, y) = place(icon, info.rcWork, (width, height), pixels(12.0));
             theme::style_frame(self.window, theme::palette());
             SetWindowPos(
                 self.window,
@@ -553,6 +561,33 @@ impl Drop for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_beside_the_icon_and_inside_the_work_area() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let at = |x, y| rect(x, y, x + 24, y + 24);
+        // At 150% scaling, a 1024 x 768 screen leaves 696 pixels above the taskbar.
+        let (size, margin) = ((522, 642), 18);
+        let short = rect(0, 0, 1024, 696);
+        let tall = rect(0, 0, 2560, 1528);
+        for (icon, work, expected) in [
+            (at(2300, 1540), tall, (2020, 868)), // taskbar at the bottom
+            (at(1200, 1300), tall, (951, 640)),  // overflow area above it
+            (at(2300, 12), rect(0, 48, 2560, 1600), (2020, 66)), // taskbar at the top
+            (at(12, 1500), rect(72, 0, 2560, 1600), (90, 840)), // and at the left
+            (at(700, 720), short, (451, 36)),
+            (at(700, 570), short, (451, 18)), // no room above the overflow area
+            (at(700, 300), short, (451, 36)), // or below an icon in the upper half
+            (at(300, 460), rect(0, 0, 500, 480), (18, 18)), // larger than the screen
+        ] {
+            assert_eq!(place(icon, work, size, margin), expected);
+        }
+    }
 
     #[test]
     fn items_fit_the_panel_without_overlapping() {
