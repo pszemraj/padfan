@@ -1,6 +1,7 @@
 //! Custom CPU fan curve editor: a draggable graph beside a table of its points.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::io;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
@@ -58,7 +59,7 @@ struct Invalid {
 }
 
 struct State {
-    /// The last valid curve; the table may currently be invalid.
+    /// A valid curve, which is the table's own unless the table is invalid.
     points: Vec<Point>,
     /// The table's text, with one row for each point.
     rows: Vec<Row>,
@@ -93,6 +94,92 @@ thread_local! {
 
 fn with<T>(change: impl FnOnce(&mut State) -> T) -> T {
     STATE.with_borrow_mut(change)
+}
+
+impl State {
+    /// Validates the table and updates the curve from it.
+    fn check(&mut self) {
+        match validate(&self.rows) {
+            Ok(points) => {
+                self.points = points;
+                self.error = None;
+            }
+            Err(error) => {
+                // Speeds don't depend on other values, so valid ones still apply.
+                for (point, row) in self.points.iter_mut().zip(&self.rows) {
+                    if let Ok(rpm) = parse_rpm(&row[SPEED]) {
+                        point.1 = rpm;
+                    }
+                }
+                self.error = Some(error);
+            }
+        }
+        // Rescaling during a drag would move the point away from the mouse.
+        if !self.dragging {
+            self.graph = Graph::new(GRAPH, &self.points);
+        }
+    }
+
+    /// Changes the curve without typing, keeping any input the table has yet to accept.
+    fn edit(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.points.clone();
+        change(self);
+        if self.points != before {
+            carry(&mut self.rows, &before, &self.points);
+            self.check();
+        }
+        if let Some(selected) = self.selected {
+            self.first = self
+                .first
+                .clamp((selected + 1).saturating_sub(ROWS), selected);
+        }
+        self.first = self.first.min(self.rows.len().saturating_sub(ROWS));
+    }
+
+    /// Steps one field's value, or leaves it alone while its text is not accepted.
+    fn nudge(&mut self, index: usize, column: usize, up: bool) {
+        let ([celsius, rpm], point) = (&self.rows[index], self.points[index]);
+        if column == TEMPERATURE && parse_temperature(celsius) == Ok(point.0) {
+            Graph::nudge_temperature(&mut self.points, index, up);
+        } else if column == SPEED && parse_rpm(rpm) == Ok(point.1) {
+            Graph::nudge_speed(&mut self.points, index, up);
+        }
+    }
+
+    fn remove(&mut self, index: usize) {
+        if self.points.len() > 2 {
+            self.points.remove(index);
+            self.selected = None;
+        }
+    }
+}
+
+fn row((celsius, rpm): Point) -> Row {
+    [celsius.to_string(), rpm.to_string()]
+}
+
+/// Repeats in the table a curve edit that moved, added or removed one point.
+fn carry(rows: &mut Vec<Row>, before: &[Point], after: &[Point]) {
+    let Some(index) = (0..before.len().max(after.len())).find(|&i| before.get(i) != after.get(i))
+    else {
+        return;
+    };
+    match after.len().cmp(&before.len()) {
+        Ordering::Greater => rows.insert(index, row(after[index])),
+        Ordering::Less => {
+            rows.remove(index);
+        }
+        Ordering::Equal => {
+            // The other value in this row may be input that is not accepted yet.
+            let [celsius, rpm] = row(after[index]);
+            if after[index].0 != before[index].0 {
+                rows[index][TEMPERATURE] = celsius;
+            }
+            if after[index].1 != before[index].1 {
+                rows[index][SPEED] = rpm;
+            }
+        }
+    }
 }
 
 fn scale(window: HWND) -> f32 {
@@ -373,7 +460,9 @@ fn draw_button(window: HWND, draw: &NMCUSTOMDRAW) {
             Style {
                 size: 13.0,
                 bold: true,
-                color: if has(CDIS_HOT) {
+                color: if has(CDIS_DISABLED) {
+                    palette.muted
+                } else if has(CDIS_HOT) {
                     palette.text
                 } else {
                     palette.accent
@@ -449,29 +538,30 @@ fn read_field(window: HWND, row: usize, column: usize) {
         }
         *field = text;
         state.selected = Some(point);
-        match validate(&state.rows) {
-            Ok(points) => {
-                state.graph = Graph::new(GRAPH, &points);
-                state.points = points;
-                state.error = None;
-            }
-            Err(error) => state.error = Some(error),
-        }
+        state.check();
         Some(state.error.is_none())
     });
     if let Some(valid) = valid {
-        // SAFETY: the Save button belongs to this window.
-        unsafe { EnableWindow(item(window, SAVE), i32::from(valid)) };
+        enable(window, valid);
         refresh(window);
+    }
+}
+
+/// Enables the buttons that need a valid table: one saves it, the other splits it.
+fn enable(window: HWND, valid: bool) {
+    for id in [SAVE, ADD] {
+        // SAFETY: the buttons belong to this window.
+        unsafe { EnableWindow(item(window, id), i32::from(valid)) };
     }
 }
 
 /// Updates the table's controls to show the rows at the current scroll position.
 fn write_table(window: HWND) {
     let (rows, first, valid) = with(|state| {
-        let error = state.error.is_none();
-        (state.rows.clone(), state.first, error)
+        let valid = state.error.is_none();
+        (state.rows.clone(), state.first, valid)
     });
+    enable(window, valid);
     for row in 0..ROWS {
         let values = rows.get(first + row);
         for column in 0..COLUMNS {
@@ -481,7 +571,7 @@ fn write_table(window: HWND) {
             unsafe {
                 // A hidden or disabled control would swallow the keyboard focus.
                 if !usable && GetFocus() == control {
-                    SetFocus(item(window, ADD));
+                    SetFocus(if valid { item(window, ADD) } else { window });
                 }
                 if let Some(value) = values.and_then(|values| values.get(column))
                     && text(control) != *value
@@ -493,39 +583,13 @@ fn write_table(window: HWND) {
             let _ = set_visible(control, values.is_some());
         }
     }
-    // SAFETY: the Save button belongs to this window.
-    unsafe { EnableWindow(item(window, SAVE), i32::from(valid)) };
     refresh(window);
 }
 
 /// Applies an edit made without typing, then updates the table to match.
 fn edit(window: HWND, change: impl FnOnce(&mut State)) {
-    with(|state| {
-        let before = state.points.clone();
-        change(state);
-        if state.points != before {
-            state.rows = rows(&state.points);
-            state.error = None;
-            // Rescaling during a drag would move the point away from the mouse.
-            if !state.dragging {
-                state.graph = Graph::new(GRAPH, &state.points);
-            }
-        }
-        if let Some(selected) = state.selected {
-            state.first = state
-                .first
-                .clamp((selected + 1).saturating_sub(ROWS), selected);
-        }
-        state.first = state.first.min(state.rows.len().saturating_sub(ROWS));
-    });
+    with(|state| state.edit(change));
     write_table(window);
-}
-
-fn rows(points: &[Point]) -> Vec<Row> {
-    points
-        .iter()
-        .map(|(celsius, rpm)| [celsius.to_string(), rpm.to_string()])
-        .collect()
 }
 
 /// Focuses a table control and selects its text, as the Tab key does.
@@ -562,13 +626,6 @@ fn scroll(window: HWND, by: i32) -> bool {
     moved
 }
 
-fn remove(state: &mut State, index: usize) {
-    if state.points.len() > 2 {
-        state.points.remove(index);
-        state.selected = None;
-    }
-}
-
 fn mouse(window: HWND, message: u32, lparam: LPARAM) {
     let scale = scale(window);
     let x = f32::from(lparam as i16) / scale;
@@ -602,7 +659,7 @@ fn mouse(window: HWND, message: u32, lparam: LPARAM) {
         }
         WM_RBUTTONUP => edit(window, |state| {
             if let Some(index) = state.graph.hit(&state.points, x, y) {
-                remove(state, index);
+                state.remove(index);
             }
         }),
         _ => {}
@@ -631,9 +688,9 @@ unsafe extern "system" fn procedure(
                 (CANCEL, BN_CLICKED) => close(window),
                 (ADD, BN_CLICKED) => add(window),
                 _ => match (cell(id), notice) {
-                    (Some((row, REMOVE)), BN_CLICKED) => edit(window, |state| {
-                        remove(state, state.first + row);
-                    }),
+                    (Some((row, REMOVE)), BN_CLICKED) => {
+                        edit(window, |state| state.remove(state.first + row));
+                    }
                     (Some((_, REMOVE)), _) => {}
                     (Some((row, column)), EN_CHANGE) => read_field(window, row, column),
                     (Some((row, _)), EN_SETFOCUS) => {
@@ -851,7 +908,7 @@ impl Editor {
         if opening {
             with(|state| {
                 state.points = points.to_vec();
-                state.rows = rows(points);
+                state.rows = points.iter().copied().map(row).collect();
                 state.error = None;
                 state.graph = Graph::new(GRAPH, points);
                 state.selected = None;
@@ -891,14 +948,8 @@ impl Editor {
                         return true;
                     }
                     (key @ (VK_UP | VK_DOWN), Some((row, column))) if column != REMOVE => {
-                        let nudge = if column == TEMPERATURE {
-                            Graph::nudge_temperature
-                        } else {
-                            Graph::nudge_speed
-                        };
                         edit(self.window, |state| {
-                            let index = state.first + row;
-                            nudge(&mut state.points, index, key == VK_UP);
+                            state.nudge(state.first + row, column, key == VK_UP);
                         });
                         focus(self.window, row, column);
                         return true;
@@ -919,7 +970,7 @@ impl Editor {
                     (VK_DELETE, None) if message.hwnd == self.window => {
                         edit(self.window, |state| {
                             if let Some(index) = state.selected {
-                                remove(state, index);
+                                state.remove(index);
                             }
                         });
                         return true;
@@ -971,5 +1022,78 @@ impl Drop for Editor {
             }
             UnregisterClassW(wide(CLASS).as_ptr(), self.instance);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(points: &[Point]) -> State {
+        State {
+            points: points.to_vec(),
+            rows: points.iter().copied().map(row).collect(),
+            error: None,
+            graph: Graph::new(GRAPH, points),
+            selected: None,
+            first: 0,
+            wheel: 0,
+            dragging: false,
+            saving: false,
+        }
+    }
+
+    fn enter(state: &mut State, row: usize, column: usize, text: &str) {
+        // Each keystroke is validated, so "9" is briefly accepted on the way to "95".
+        for end in 0..=text.len() {
+            state.rows[row][column] = text[..end].into();
+            state.check();
+        }
+    }
+
+    #[test]
+    fn edits_elsewhere_keep_input_the_table_has_not_accepted() {
+        let start = [(40.0, 1000), (90.0, 2200), (100.0, 2200)];
+        let pending = || {
+            let mut state = opened(&start);
+            enter(&mut state, 0, TEMPERATURE, "95");
+            enter(&mut state, 0, SPEED, "1400");
+            assert_eq!(state.error.as_ref().map(|error| error.message), Some(ORDER));
+            assert_eq!(state.points[0].1, 1400);
+            state
+        };
+
+        // Moving, adding or nudging another point changes only that point's row.
+        let mut state = pending();
+        state.edit(|state| state.points[1].1 = 2000);
+        state.edit(|state| state.points.insert(2, (95.0, 2100)));
+        state.edit(|state| state.nudge(3, SPEED, false));
+        let expected = [
+            ["95", "1400"],
+            ["90", "2000"],
+            ["95", "2100"],
+            ["100", "2150"],
+        ];
+        assert_eq!(state.rows, expected);
+        assert!(state.error.is_some());
+
+        // The table takes effect as soon as every value in it is valid.
+        let mut state = pending();
+        state.edit(|state| state.points[1].0 = 97.0);
+        assert!(state.error.is_none());
+        assert_eq!(state.points, [(95.0, 1400), (97.0, 2200), (100.0, 2200)]);
+        let mut state = pending();
+        state.edit(|state| state.remove(1));
+        assert!(state.error.is_none());
+        assert_eq!(state.points, [(95.0, 1400), (100.0, 2200)]);
+
+        // Arrow keys skip a value that is not accepted, but not its neighbour.
+        let mut state = pending();
+        state.edit(|state| state.nudge(0, TEMPERATURE, true));
+        state.edit(|state| state.nudge(0, SPEED, true));
+        assert_eq!(state.rows[0], ["95", "1450"]);
+        enter(&mut state, 1, SPEED, "");
+        state.edit(|state| state.nudge(1, SPEED, true));
+        assert_eq!(state.rows[1], ["90", ""]);
     }
 }
