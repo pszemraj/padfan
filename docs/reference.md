@@ -179,9 +179,11 @@ executable from PowerShell in the checkout:
 }
 ```
 
-If you installed it somewhere else, change `$exe`. If a step fails, the rest is skipped
-and the installed copy stays as it was: fix the error and repeat the commands, or start
-that copy again to keep using it.
+If you installed it somewhere else, change `$exe`. If you start it with arguments, add them
+to `Start-Process` with `-ArgumentList`, and give `--config` a full path: from another
+directory, padfan doesn't find a relative one and uses its default settings. If a step
+fails, the rest is skipped and the installed copy stays as it was: fix the error and
+repeat the commands, or start that copy again to keep using it.
 
 To disable sign-in launch, turn off **Start at sign-in** in the tray panel or menu.
 
