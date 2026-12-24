@@ -409,12 +409,12 @@ fn enable(window: HWND, valid: bool) {
 
 /// Updates the table's controls to show the rows at the current scroll position.
 fn write_table(window: HWND) {
-    let (rows, first, valid) = with(|state| {
+    let (rows, first, valid, moved) = with(|state| {
         let valid = state.error.is_none();
-        (state.rows.clone(), state.first, valid)
+        (state.rows.clone(), state.first, valid, state.show())
     });
     enable(window, valid);
-    for row in 0..ROWS {
+    for (row, moved) in moved.into_iter().enumerate() {
         let values = rows.get(first + row);
         for column in 0..COLUMNS {
             let control = item(window, cell_id(row, column));
@@ -430,8 +430,9 @@ fn write_table(window: HWND) {
                 {
                     SetWindowTextW(control, wide(value).as_ptr());
                 }
-                if column != REMOVE {
-                    // The field may now show another point, which Ctrl+Z must not change.
+                if moved && column != REMOVE {
+                    // Ctrl+Z must not change this point to the previous one's value, which
+                    // setting the text only prevents if the two values differ.
                     SendMessageW(control, EM_EMPTYUNDOBUFFER, 0, 0);
                 }
                 EnableWindow(control, i32::from(usable));
@@ -908,7 +909,7 @@ impl Drop for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_UNDO};
+    use windows_sys::Win32::UI::Controls::{EM_CANUNDO, EM_REPLACESEL, EM_UNDO};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetKeyboardState};
 
     #[test]
@@ -923,7 +924,8 @@ mod tests {
         with(|state| state.open(&points));
         write_table(window);
 
-        // Undoing after the field moved on to another point must not change that point.
+        // Updating the table keeps a field's undo history, but undoing after the field moved
+        // on to another point must not change that point.
         let speed = item(window, cell_id(0, SPEED));
         // SAFETY: the control is live and the text is NUL-terminated.
         unsafe {
@@ -931,6 +933,8 @@ mod tests {
             SendMessageW(speed, EM_REPLACESEL, 1, wide("1600").as_ptr() as isize);
             SendMessageW(speed, EM_SETSEL, 0, -1);
             SendMessageW(speed, EM_REPLACESEL, 1, wide("1500").as_ptr() as isize);
+            write_table(window);
+            assert_ne!(SendMessageW(speed, EM_CANUNDO, 0, 0), 0);
         }
         assert!(scroll(window, 1));
         // SAFETY: the control is live.

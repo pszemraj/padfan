@@ -26,6 +26,10 @@ pub(super) struct State {
     pub(super) points: Vec<Point>,
     /// The table's text, with one row for each point.
     pub(super) rows: Vec<Row>,
+    /// Tells the current points apart, whatever their row or values.
+    ids: Vec<usize>,
+    /// The ID of the point each row of controls last showed.
+    shown: [Option<usize>; ROWS],
     pub(super) error: Option<Invalid>,
     pub(super) graph: Graph,
     pub(super) selected: Option<usize>,
@@ -47,6 +51,8 @@ impl State {
         Self {
             points: Vec::new(),
             rows: Vec::new(),
+            ids: Vec::new(),
+            shown: [None; ROWS],
             error: None,
             graph: Graph::empty(),
             selected: None,
@@ -62,9 +68,26 @@ impl State {
         *self = Self {
             points: points.to_vec(),
             rows: points.iter().copied().map(row).collect(),
+            ids: (0..points.len()).collect(),
             graph: Graph::new(GRAPH, points),
             ..Self::empty()
         };
+    }
+
+    /// Notes which points the table's controls now show.
+    ///
+    /// # Returns
+    ///
+    /// For each row of controls, whether it showed another point, or none, until now.
+    ///
+    /// # Panics
+    ///
+    /// The array has one entry for each row of controls, so indexing always succeeds.
+    pub(super) fn show(&mut self) -> [bool; ROWS] {
+        std::array::from_fn(|row| {
+            let id = self.ids.get(self.first + row).copied();
+            std::mem::replace(&mut self.shown[row], id) != id
+        })
     }
 
     /// Validates the table after its text changed, and updates the curve from it.
@@ -101,7 +124,7 @@ impl State {
         let before = self.points.clone();
         change(self);
         if self.points != before {
-            carry(&mut self.rows, &before, &self.points);
+            carry(&mut self.rows, &mut self.ids, &before, &self.points);
             self.check();
         }
         if let Some(selected) = self.selected {
@@ -150,15 +173,19 @@ fn row((celsius, rpm): Point) -> Row {
 }
 
 /// Repeats in the table a curve edit that moved, added or removed one point.
-fn carry(rows: &mut Vec<Row>, before: &[Point], after: &[Point]) {
+fn carry(rows: &mut Vec<Row>, ids: &mut Vec<usize>, before: &[Point], after: &[Point]) {
     let Some(index) = (0..before.len().max(after.len())).find(|&i| before.get(i) != after.get(i))
     else {
         return;
     };
     match after.len().cmp(&before.len()) {
-        Ordering::Greater => rows.insert(index, row(after[index])),
+        Ordering::Greater => {
+            rows.insert(index, row(after[index]));
+            ids.insert(index, ids.iter().max().map_or(0, |id| id + 1));
+        }
         Ordering::Less => {
             rows.remove(index);
+            ids.remove(index);
         }
         Ordering::Equal => {
             // The other value in this row may be input that is not accepted yet.
@@ -255,5 +282,28 @@ mod tests {
         enter(&mut state, 1, SPEED, "");
         state.edit(|state| state.nudge(1, SPEED, true));
         assert_eq!(state.rows[1], ["90", ""]);
+    }
+
+    #[test]
+    fn controls_report_only_the_rows_that_moved_to_another_point() {
+        let mut state = State::empty();
+        // All speeds are equal, so only a point's identity can tell the rows apart.
+        let points: Vec<Point> = (0..ROWS).map(|i| (40.0 + 5.0 * i as f64, 1500)).collect();
+        let from = |first| std::array::from_fn(|row| row >= first);
+        state.open(&points);
+        assert_eq!(state.show(), from(0));
+        assert_eq!(state.show(), from(ROWS));
+        state.edit(|state| state.points[2] = (51.0, 1600));
+        assert_eq!(state.show(), from(ROWS));
+        state.edit(|state| state.points.insert(3, (52.0, 1500)));
+        assert_eq!(state.show(), from(3));
+        state.edit(|state| state.remove(5));
+        assert_eq!(state.show(), from(5));
+        state.edit(|state| state.points.push((100.0, 1500)));
+        assert_eq!(state.show(), from(ROWS));
+        state.first = 1;
+        assert_eq!(state.show(), from(0));
+        state.open(&points);
+        assert_eq!(state.show(), from(0));
     }
 }
