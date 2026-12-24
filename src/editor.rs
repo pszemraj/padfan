@@ -604,7 +604,10 @@ fn focus(window: HWND, row: usize, column: usize) {
 
 fn add(window: HWND) {
     edit(window, |state| {
-        if let Some(index) = Graph::split(&mut state.points) {
+        // While the table is invalid, the curve to split isn't the one it shows.
+        if state.error.is_none()
+            && let Some(index) = Graph::split(&mut state.points)
+        {
             state.selected = Some(index);
         }
     });
