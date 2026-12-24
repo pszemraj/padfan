@@ -73,10 +73,14 @@ pub(crate) struct Style {
     pub(crate) align: Align,
 }
 
+/// Wraps at words, and ends with an ellipsis if the last whole line is not enough.
+const PARAGRAPH: DRAW_TEXT_FORMAT = DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS;
+
 struct Text {
     text: String,
     area: Area,
     style: Style,
+    format: DRAW_TEXT_FORMAT,
 }
 
 /// One frame of a window's client area.
@@ -305,6 +309,23 @@ impl Canvas {
             text: text.into(),
             area,
             style,
+            format: DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        });
+    }
+
+    /// Adds text that wraps from the top of its area.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text, drawn above all shapes.
+    /// * `area` - Bounds used for wrapping and clipping.
+    /// * `style` - Size, weight, color and horizontal alignment.
+    pub(crate) fn paragraph(&mut self, text: impl Into<String>, area: Area, style: Style) {
+        self.texts.push(Text {
+            text: text.into(),
+            area,
+            style,
+            format: PARAGRAPH,
         });
     }
 
@@ -394,12 +415,33 @@ impl Canvas {
                 wide(&text.text).as_ptr(),
                 -1,
                 &mut rect,
-                align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+                align | text.format | DT_NOPREFIX,
             );
             SelectObject(dc, previous);
             DeleteObject(font);
         }
     }
+}
+
+/// Measures the height [`Canvas::paragraph`] needs to show all of `text`.
+#[cfg(test)]
+pub(crate) fn wrapped_height(text: &str, size: f32, bold: bool, width: f32, scale: f32) -> f32 {
+    let mut rect = RECT {
+        right: (width * scale) as i32,
+        ..Default::default()
+    };
+    // SAFETY: the DC and font are live until deleted, and the text is NUL-terminated.
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let font = font(size, bold, scale);
+        let previous = SelectObject(dc, font);
+        let format = (PARAGRAPH & !DT_END_ELLIPSIS) | DT_NOPREFIX | DT_CALCRECT;
+        DrawTextW(dc, wide(text).as_ptr(), -1, &mut rect, format);
+        SelectObject(dc, previous);
+        DeleteObject(font);
+        DeleteDC(dc);
+    }
+    rect.bottom as f32 / scale
 }
 
 /// Requests a repaint of the whole client area.

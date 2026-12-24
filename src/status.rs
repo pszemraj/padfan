@@ -11,6 +11,21 @@ pub(crate) enum Fault {
     Sensor,
 }
 
+impl Fault {
+    /// Names this fault in a few words.
+    ///
+    /// # Returns
+    ///
+    /// A headline for the panel, which also begins the status line.
+    pub(crate) fn headline(self) -> &'static str {
+        match self {
+            Self::PadMissing => "Cooling pad not found, retrying",
+            Self::Pad => "Cooling pad not responding, retrying",
+            Self::Sensor => "CPU temperature unavailable",
+        }
+    }
+}
+
 /// The latest controller sample.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Status {
@@ -31,12 +46,10 @@ impl Status {
     pub(crate) fn line(&self) -> String {
         let fault = self.fault.as_ref().map(|(fault, _)| *fault);
         match (fault, self.temperature, self.rpm) {
-            (Some(Fault::PadMissing), ..) => "Cooling pad not found, retrying".into(),
-            (Some(Fault::Pad), ..) => "Cooling pad not responding, retrying".into(),
-            (Some(Fault::Sensor), _, Some(rpm)) => {
-                format!("CPU temperature unavailable, holding {rpm} RPM")
+            (Some(fault @ Fault::Sensor), _, Some(rpm)) => {
+                format!("{}, holding {rpm} RPM", fault.headline())
             }
-            (Some(Fault::Sensor), _, None) => "CPU temperature unavailable".into(),
+            (Some(fault), ..) => fault.headline().into(),
             (None, Some(celsius), Some(rpm)) => format!("CPU {celsius} °C · target {rpm} RPM"),
             (None, ..) => "Starting…".into(),
         }

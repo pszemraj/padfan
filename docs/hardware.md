@@ -41,7 +41,7 @@ icon marks a fault:
 | `CPU 71 °C · target 2450 RPM` | Normal. The target is the last demand the pad acknowledged, not a measured fan speed. |
 | `Cooling pad not found, retrying` | No pad is connected. Check its USB connection. padfan reconnects by itself. |
 | `Cooling pad not responding, retrying` | The pad is present but a request failed. The panel shows the underlying error. |
-| `CPU temperature unavailable, holding 2450 RPM` | Readings stopped, so the last target stays in place. The panel shows the underlying error. |
+| `CPU temperature unavailable, holding 2450 RPM` | Readings stopped, so the last target stays in place. The panel shows that speed and the underlying error on separate lines. |
 | `CPU temperature unavailable` | There has been no valid reading since padfan started. Check that the ASUS driver is installed; if it is, this laptop may not report the temperature. |
 
 ## Sensor and pad behavior

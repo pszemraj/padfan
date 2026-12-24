@@ -30,6 +30,8 @@ use crate::theme;
 const CLASS: &str = "padfan-panel";
 const WIDTH: f32 = 348.0;
 const HEIGHT: f32 = 428.0;
+const HEADLINE: Area = Area::new(44.0, 11.0, WIDTH - 60.0, 20.0);
+const DETAIL: Area = Area::new(18.0, 33.0, WIDTH - 34.0, 53.0);
 const GRAPH: Area = Area::new(16.0, 88.0, WIDTH - 32.0, 164.0);
 const MODES_TOP: f32 = 264.0;
 const ROWS_TOP: f32 = 316.0;
@@ -197,6 +199,16 @@ fn paint(window: HWND) {
     }
 }
 
+/// Describes what a fault means for the fan and what caused it.
+fn explain(fault: Fault, cause: &str, rpm: Option<u16>) -> String {
+    match (fault, rpm) {
+        // The headline already gives the cause.
+        (Fault::PadMissing, _) => "Check its USB connection.".into(),
+        (Fault::Sensor, Some(rpm)) => format!("Holding {rpm} RPM\n{cause}"),
+        (Fault::Pad | Fault::Sensor, _) => cause.into(),
+    }
+}
+
 fn draw(
     canvas: &mut Canvas,
     palette: &theme::Palette,
@@ -211,25 +223,20 @@ fn draw(
         align,
     };
     if let Some((fault, detail)) = &view.status.fault {
-        // The headline already says that the pad was not found.
-        let detail = match fault {
-            Fault::PadMissing => "Check its USB connection.",
-            Fault::Pad | Fault::Sensor => detail,
-        };
-        canvas.circle(28.0, 33.0, 9.0, palette.warning);
+        canvas.circle(28.0, 21.0, 9.0, palette.warning);
         canvas.text(
             "!",
-            Area::new(19.0, 23.0, 18.0, 20.0),
+            Area::new(19.0, 11.0, 18.0, 20.0),
             style(14.0, true, palette.window, Align::Center),
         );
         canvas.text(
-            view.status.line(),
-            Area::new(46.0, 20.0, WIDTH - 62.0, 26.0),
+            fault.headline(),
+            HEADLINE,
             style(14.0, true, palette.warning, Align::Left),
         );
-        canvas.text(
-            detail,
-            Area::new(46.0, 46.0, WIDTH - 62.0, 22.0),
+        canvas.paragraph(
+            explain(*fault, detail, view.status.rpm),
+            DETAIL,
             style(12.0, false, palette.muted, Align::Left),
         );
     } else {
@@ -561,6 +568,7 @@ impl Drop for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::wrapped_height;
 
     #[test]
     fn opens_beside_the_icon_and_inside_the_work_area() {
@@ -586,6 +594,28 @@ mod tests {
             (at(300, 460), rect(0, 0, 500, 480), (18, 18)), // larger than the screen
         ] {
             assert_eq!(place(icon, work, size, margin), expected);
+        }
+    }
+
+    #[test]
+    fn warnings_fit_the_panel_at_every_scale() {
+        // The longest causes padfan reports, with Windows' English text.
+        let causes = [
+            "ASUS System Control Interface driver unavailable: The system cannot find the \
+             file specified. (os error 2)",
+            "The process cannot access the file because it is being used by another process. \
+             (os error 32)",
+        ];
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 3.5] {
+            for fault in [Fault::PadMissing, Fault::Pad, Fault::Sensor] {
+                let height = wrapped_height(fault.headline(), 14.0, true, HEADLINE.width, scale);
+                assert!(height <= HEADLINE.height, "{fault:?} at {scale}: {height}");
+                for cause in causes {
+                    let text = explain(fault, cause, Some(2700));
+                    let height = wrapped_height(&text, 12.0, false, DETAIL.width, scale);
+                    assert!(height <= DETAIL.height, "{text} at {scale}: {height}");
+                }
+            }
         }
     }
 
