@@ -10,8 +10,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT, CDRF_SKIPDEFAULT, EM_LIMITTEXT, EM_SETSEL, NM_CUSTOMDRAW,
-    NMCUSTOMDRAW, NMHDR,
+    CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT, CDRF_SKIPDEFAULT, EM_EMPTYUNDOBUFFER, EM_LIMITTEXT,
+    EM_SETSEL, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -578,6 +578,10 @@ fn write_table(window: HWND) {
                 {
                     SetWindowTextW(control, wide(value).as_ptr());
                 }
+                if column != REMOVE {
+                    // The field may now show another point, which Ctrl+Z must not change.
+                    SendMessageW(control, EM_EMPTYUNDOBUFFER, 0, 0);
+                }
                 EnableWindow(control, i32::from(usable));
             }
             let _ = set_visible(control, values.is_some());
@@ -1031,6 +1035,35 @@ impl Drop for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_UNDO};
+
+    #[test]
+    fn hidden_window_follows_its_points() {
+        // This is the only test that creates the window, whose class is per process.
+        let editor = Editor::new().unwrap();
+        let window = editor.window;
+        // Ten points, so the table scrolls by one row. The first two share a speed.
+        let points: Vec<Point> = (0..10)
+            .map(|index| (30.0 + f64::from(index) * 5.0, 1500 + index / 2 * 100))
+            .collect();
+        with(|state| *state = opened(&points));
+        write_table(window);
+
+        // Undoing after the field moved on to another point must not change that point.
+        let speed = item(window, cell_id(0, SPEED));
+        // SAFETY: the control is live and the text is NUL-terminated.
+        unsafe {
+            SendMessageW(speed, EM_SETSEL, 0, -1);
+            SendMessageW(speed, EM_REPLACESEL, 1, wide("1600").as_ptr() as isize);
+            SendMessageW(speed, EM_SETSEL, 0, -1);
+            SendMessageW(speed, EM_REPLACESEL, 1, wide("1500").as_ptr() as isize);
+        }
+        assert!(scroll(window, 1));
+        // SAFETY: the control is live.
+        unsafe { SendMessageW(speed, EM_UNDO, 0, 0) };
+        assert_eq!(text(speed), "1500");
+        with(|state| assert_eq!(state.points, points));
+    }
 
     fn opened(points: &[Point]) -> State {
         State {
