@@ -12,8 +12,8 @@ normal user.
 Do not elevate, install drivers or build tools, change security settings, or close the
 user's other apps. If a step needs one of those, explain why and let the user do it.
 
-Later steps reuse `$new` and `$exe`. If your shell does not keep variables between
-calls, set them again.
+Later steps reuse `$new`, `$exe` and `$arguments`. If your shell does not keep variables
+between calls, set them again.
 
 ## 1. Check the laptop
 
@@ -62,16 +62,17 @@ of these that exists:
 2. the one that is running, unless it is in a checkout's `target` folder;
 3. the one in the default location.
 
-If there is one, this is an update. Set `$exe` to its path. Note any arguments after the
-path, such as `--config`: the ones it is running with, or if it isn't running, the ones
-at sign-in. Update that copy where it is, and leave the user's settings and sign-in
-setting alone.
+If there is one, this is an update. Set `$exe` to its path. Set `$arguments` to everything
+after the path, for example `$arguments = '--config "D:\fan\settings.txt"'`. Use the
+arguments it is running with, or if it isn't running, the ones at sign-in. If the two
+differ, tell the user. Update that copy where it is, and leave the user's settings and
+sign-in setting alone.
 
 padfan looks for a relative `--config` path, such as `fan.txt`, in the directory it was
 started in. If the file isn't there, it uses its default settings without an error. For
 the shortcut, that directory is its `WorkingDirectory`; otherwise ask the user where they
-start padfan. Note the file's full path in place of the relative one, and ask the user if
-there is no such file.
+start padfan. Put the file's full path in `$arguments`, and check it with
+`Test-Path -LiteralPath`. If there is no such file, ask the user.
 
 ## 2. Ask the user once
 
@@ -149,7 +150,7 @@ CPU temperature. padfan would then never change the fan speed, but would still t
 off the pad's lights.
 
 If you stopped a running copy and now can't finish, start that copy again with the
-arguments you noted in step 1.
+arguments it was running with.
 
 ## 5. Install
 
@@ -199,9 +200,9 @@ Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Na
 
 ## 6. Start it and confirm
 
-If the arguments you noted in step 1 include `run`, this copy has no tray icon to check
-later. First run it for ten seconds with the same arguments, but without `--quiet` or
-`-q`. For example, for `run --curve quiet --quiet`:
+If `$arguments` includes `run`, this copy has no tray icon to check later. First run it
+for ten seconds with the same arguments, but without `--quiet` or `-q`. For example, for
+`run --curve quiet --quiet`:
 
 ```powershell
 $stop = Start-Job { Start-Sleep -Seconds 10; & $args[0] stop | Out-Null } -ArgumentList $exe
@@ -212,16 +213,17 @@ $stop | Wait-Job | Remove-Job
 A line such as `CPU 71 C -> 800 RPM` means it controls the fan. If there is none, don't
 go on: tell the user the exact message.
 
-Then start the installed copy. If you noted arguments, pass them all, for example with
-`-ArgumentList '--config "D:\fan\settings.txt"'`:
+Then start the installed copy:
 
 ```powershell
-Start-Process -FilePath $exe -WindowStyle Hidden
+$start = @{ FilePath = $exe; WindowStyle = 'Hidden' }
+if ($arguments) { $start.ArgumentList = $arguments }
+Start-Process @start
 Start-Sleep -Seconds 5
 (Get-CimInstance Win32_Process -Filter "Name='padfan.exe'").CommandLine
 ```
 
-Expect one line, with `$exe` and any arguments you passed. Then repeat the
+Expect one line, with `$exe` and `$arguments`. Then repeat the
 `padfan at sign-in` part of step 1. For an update, it must show what it showed before.
 For a new install, it must show one entry, for `$exe`, or none if the user didn't want
 one.
@@ -234,7 +236,7 @@ be under **Show hidden icons**, and tell you what the panel says:
 - For a warning, look it up in the
   [status messages](https://github.com/pszemraj/padfan/blob/main/docs/hardware.md#status-messages).
 - After an update, the mode and curve must be the ones the user had before. If they
-  aren't, padfan is using another settings file: check the path you noted in step 1.
+  aren't, padfan is using another settings file: check the path in `$arguments`.
 
 Don't report success until they have confirmed it, or the ten-second run has shown a fan
 target. Then tell the user:
