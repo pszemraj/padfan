@@ -423,7 +423,23 @@ impl Canvas {
     }
 }
 
-/// Measures the height [`Canvas::paragraph`] needs to show all of `text`.
+/// Measures the height [`Canvas::paragraph`] needs to show a whole text.
+///
+/// # Arguments
+///
+/// * `text` - The text to wrap.
+/// * `size` - Font size in 96-DPI units.
+/// * `bold` - Whether to use the semibold weight.
+/// * `width` - Width to wrap at in 96-DPI units.
+/// * `scale` - Physical pixels per 96-DPI unit.
+///
+/// # Returns
+///
+/// The height in 96-DPI units, after Windows rounds each line to whole pixels.
+///
+/// # Panics
+///
+/// The scale only divides a floating-point height, which cannot panic.
 #[cfg(test)]
 pub(crate) fn wrapped_height(text: &str, size: f32, bold: bool, width: f32, scale: f32) -> f32 {
     let mut rect = RECT {
