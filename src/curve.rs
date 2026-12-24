@@ -91,6 +91,31 @@ impl std::str::FromStr for Curve {
     }
 }
 
+/// Finds the speed on a curve's line before rounding it to a demand the pad accepts.
+///
+/// # Arguments
+///
+/// * `points` - At least two points with strictly increasing finite temperatures.
+/// * `celsius` - The temperature in degrees Celsius to evaluate.
+///
+/// # Returns
+///
+/// The interpolated speed in RPM, clamped to the endpoints outside the curve.
+///
+/// # Panics
+///
+/// Panics if the curve has fewer than two points, its endpoint temperatures are
+/// invalid clamp bounds, or no interpolation segment matches the temperature
+/// (including when `celsius` is NaN).
+pub(crate) fn exact(points: &[Point], celsius: f64) -> f64 {
+    let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
+    let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
+    let (low_temp, low_rpm) = segment[0];
+    let (high_temp, high_rpm) = segment[1];
+    f64::from(low_rpm)
+        + (celsius - low_temp) * (f64::from(high_rpm) - f64::from(low_rpm)) / (high_temp - low_temp)
+}
+
 /// Interpolates a validated curve and clamps temperatures outside it to its endpoints.
 ///
 /// # Arguments
@@ -105,19 +130,10 @@ impl std::str::FromStr for Curve {
 ///
 /// # Panics
 ///
-/// Panics if the curve has fewer than two points, its endpoint temperatures are
-/// invalid clamp bounds, or no interpolation segment matches the temperature
-/// (including when `celsius` is NaN). Unvalidated RPM values can also overflow
-/// during rounding in debug builds.
+/// Panics if `points` and `celsius` violate [`exact`]'s preconditions. Unvalidated
+/// RPM values can also overflow during rounding in debug builds.
 pub(crate) fn interpolate(points: &[Point], celsius: f64) -> u16 {
-    let celsius = celsius.clamp(points[0].0, points[points.len() - 1].0);
-    let segment = points.windows(2).find(|pair| celsius <= pair[1].0).unwrap();
-    let (low_temp, low_rpm) = segment[0];
-    let (high_temp, high_rpm) = segment[1];
-    let raw = f64::from(low_rpm)
-        + (celsius - low_temp) * (f64::from(high_rpm) - f64::from(low_rpm))
-            / (high_temp - low_temp);
-    (raw / 50.0).round() as u16 * 50
+    (exact(points, celsius) / 50.0).round() as u16 * 50
 }
 
 /// Tracks the active curve, last valid fan demand, and last acknowledged demand.

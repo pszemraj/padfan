@@ -1,6 +1,6 @@
 //! The temperature/RPM graph: its scales, point editing and appearance.
 
-use crate::curve::{Point, interpolate};
+use crate::curve::{Point, exact, interpolate};
 use crate::paint::{Align, Area, Canvas, Style};
 use crate::theme::Palette;
 
@@ -190,8 +190,8 @@ impl Graph {
         Some(index)
     }
 
-    /// Adds a point in the middle of the curve's widest temperature gap, at the speed
-    /// the curve already demands there.
+    /// Adds a point on the curve's line, in the middle of the widest temperature gap
+    /// that has room for a whole degree.
     ///
     /// `points` is a valid curve, updated in place and still valid afterwards.
     ///
@@ -201,17 +201,22 @@ impl Graph {
     ///
     /// # Panics
     ///
-    /// Panics if `points` has fewer than two points, which no valid curve does.
+    /// Each window holds exactly two points, so indexing always succeeds.
     pub(crate) fn split(points: &mut Vec<Point>) -> Option<usize> {
-        let gap = |index: &usize| points[index + 1].0 - points[*index].0;
-        let index = (0..points.len() - 1).max_by(|a, b| gap(a).total_cmp(&gap(b)))?;
-        let celsius = f64::midpoint(points[index].0, points[index + 1].0).round();
-        if celsius <= points[index].0 || celsius >= points[index + 1].0 {
-            return None;
-        }
-        let point = (celsius, interpolate(points, celsius));
-        points.insert(index + 1, point);
-        Some(index + 1)
+        let (_, index, celsius) = points
+            .windows(2)
+            .enumerate()
+            .filter_map(|(index, pair)| {
+                let (low, high) = (pair[0].0, pair[1].0);
+                // If any whole degree lies between two points, this one does.
+                let middle = f64::midpoint(low, high).round();
+                (low < middle && middle < high).then_some((high - low, index + 1, middle))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        // Rounding to a demand here would bend the line and change nearby speeds.
+        let rpm = exact(points, celsius).round() as u16;
+        points.insert(index, (celsius, rpm));
+        Some(index)
     }
 
     /// Draws the axes and curve.
@@ -394,14 +399,24 @@ mod tests {
 
     #[test]
     fn splitting_fills_the_widest_gap_without_changing_the_curve() {
-        let mut points = Curve::Medium.points().to_vec();
-        let before: Vec<_> = (30..=110)
-            .map(|t| interpolate(&points, f64::from(t)))
-            .collect();
-        assert_eq!(Graph::split(&mut points), Some(1));
-        assert_eq!(points[1], (65.0, 1600));
-        for (index, celsius) in (30..=110).enumerate() {
-            assert_eq!(interpolate(&points, f64::from(celsius)), before[index]);
+        for (start, index, added) in [
+            (Curve::Medium.points(), 1, (65.0, 1600)),
+            // The new speed lies between two demands: 1025 RPM would round to 1050.
+            (&[(40.0, 1000), (50.0, 1050)], 1, (45.0, 1025)),
+            // The widest gap holds no whole degree, but the first one does.
+            (
+                &[(40.75, 1000), (41.25, 1500), (41.9, 2000)],
+                1,
+                (41.0, 1250),
+            ),
+        ] {
+            let mut points = start.to_vec();
+            assert_eq!(Graph::split(&mut points), Some(index));
+            assert_eq!(points[index], added);
+            for celsius in (30..=110).map(f64::from) {
+                let expected = interpolate(start, celsius);
+                assert_eq!(interpolate(&points, celsius), expected, "{celsius} °C");
+            }
         }
         let mut full = vec![(40.0, 1000), (41.0, 1100), (41.5, 1200)];
         assert_eq!(Graph::split(&mut full), None);
