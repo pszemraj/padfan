@@ -88,7 +88,7 @@ fn execute(options: cli::Options) -> std::io::Result<()> {
             if let Some(curve) = curve {
                 settings.mode = curve;
             }
-            tray::run(session, settings, path)
+            tray::run(session, settings, &path, options.config.as_deref())
         }
         cli::Command::Run { curve, quiet } => {
             let settings = settings::Settings::load(&path()?)?;

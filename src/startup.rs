@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -71,10 +71,31 @@ pub(crate) fn enabled() -> io::Result<bool> {
     Ok(registered()? || shortcut()?.try_exists()?)
 }
 
+/// Builds the command that starts this executable with the same settings file.
+fn command(executable: &Path, config: Option<&Path>) -> io::Result<Vec<u16>> {
+    // Windows paths cannot contain quotation marks.
+    let mut command = OsString::from("\"");
+    command.push(executable);
+    command.push("\"");
+    if let Some(config) = config {
+        // Sign-in starts programs in another working directory.
+        command.push(" --config \"");
+        command.push(std::path::absolute(config)?);
+        command.push("\"");
+    }
+    Ok(command.encode_wide().chain(Some(0)).collect())
+}
+
 /// Turns launch at sign-in on or off for the current user.
 ///
 /// An existing Startup shortcut already counts as on, so enabling never adds a
 /// second launch. Disabling removes both the Run entry and the shortcut.
+///
+/// # Arguments
+///
+/// * `enable` - Whether padfan should start at sign-in.
+/// * `config` - The settings file chosen with `--config`, if any, which the launch
+///   at sign-in then uses too.
 ///
 /// # Returns
 ///
@@ -82,16 +103,14 @@ pub(crate) fn enabled() -> io::Result<bool> {
 ///
 /// # Errors
 ///
-/// Returns the OS error if the executable path cannot be found, or if the registry
-/// or Startup shortcut cannot be queried or changed.
-pub(crate) fn set(enable: bool) -> io::Result<()> {
+/// Returns the OS error if the executable or settings path cannot be resolved, or
+/// if the registry or Startup shortcut cannot be queried or changed.
+pub(crate) fn set(enable: bool, config: Option<&Path>) -> io::Result<()> {
     if enable {
         if enabled()? {
             return Ok(());
         }
-        let mut command = vec![u16::from(b'"')];
-        command.extend(std::env::current_exe()?.as_os_str().encode_wide());
-        command.extend([u16::from(b'"'), 0]);
+        let command = command(&std::env::current_exe()?, config)?;
         // SAFETY: names are NUL-terminated; the data length is its exact byte count.
         let status = unsafe {
             RegSetKeyValueW(
@@ -122,5 +141,43 @@ pub(crate) fn set(enable: bool) -> io::Result<()> {
     match std::fs::remove_file(shortcut()?) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    /// Splits a command line the way Windows does for the program it starts.
+    fn arguments(command: &[u16]) -> Vec<String> {
+        let mut count = 0;
+        // SAFETY: the command is NUL-terminated. Windows returns `count` NUL-terminated
+        // strings, which stay valid here because the block is never freed.
+        unsafe {
+            let list = CommandLineToArgvW(command.as_ptr(), &mut count);
+            (0..count as usize)
+                .map(|index| {
+                    let argument = *list.add(index);
+                    let length = (0..).take_while(|&end| *argument.add(end) != 0).count();
+                    String::from_utf16(std::slice::from_raw_parts(argument, length)).unwrap()
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn sign_in_starts_the_same_program_with_the_same_settings_file() {
+        let executable = Path::new(r"C:\Program Files\padfan\padfan.exe");
+        let relative = Path::new(r"my settings\fan curve.txt");
+        let expected = std::env::current_dir().unwrap().join(relative);
+        for (config, expected) in [(None, None), (Some(relative), Some(expected))] {
+            let arguments = arguments(&command(executable, config).unwrap());
+            assert_eq!(Path::new(&arguments[0]), executable);
+            let options = cli::parse(&arguments[1..]).unwrap();
+            assert_eq!(options.command, cli::Command::Tray { curve: None });
+            assert_eq!(options.config, expected);
+        }
     }
 }

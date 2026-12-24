@@ -1,7 +1,7 @@
 //! Notification-area mode menu and the controller worker's lifetime.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
@@ -144,6 +144,8 @@ fn apply(
 ///   and worker shutdown.
 /// * `settings` - Initial mode and validated Custom curve points.
 /// * `path` - Settings file where mode changes and edited custom curves are saved.
+/// * `config` - The same file if it was chosen with `--config`, so that starting at
+///   sign-in uses it too.
 ///
 /// # Returns
 ///
@@ -159,7 +161,12 @@ fn apply(
 ///
 /// The menu indexes refer to the four mode items, an array whose length is fixed
 /// at compile time. Worker panics are reported as errors when joining the worker.
-pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) -> io::Result<()> {
+pub(crate) fn run(
+    session: Arc<Session>,
+    mut settings: Settings,
+    path: &Path,
+    config: Option<&Path>,
+) -> io::Result<()> {
     theme::follow_system_menus();
     let editor = Editor::new()?;
     let panel = Panel::new()?;
@@ -277,14 +284,14 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                             show_error(&error.to_string());
                         }
                     }
-                    Action::SignIn => match startup::set(!sign_in) {
+                    Action::SignIn => match startup::set(!sign_in, config) {
                         Ok(()) => sign_in = !sign_in,
                         Err(error) => show_error(&format!("start at sign-in: {error}")),
                     },
                     Action::Mode(mode) if mode != settings.mode => {
                         let mut next = settings.clone();
                         next.mode = mode;
-                        if let Err(error) = apply(&mut settings, next, &path, &updates) {
+                        if let Err(error) = apply(&mut settings, next, path, &updates) {
                             show_error(&error.to_string());
                         }
                     }
@@ -297,7 +304,7 @@ pub(crate) fn run(session: Arc<Session>, mut settings: Settings, path: PathBuf) 
                     mode: Curve::Custom,
                     custom: points,
                 };
-                match apply(&mut settings, next, &path, &updates) {
+                match apply(&mut settings, next, path, &updates) {
                     Ok(()) => editor.hide(),
                     Err(error) => editor.error(&error.to_string()),
                 }

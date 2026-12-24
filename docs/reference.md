@@ -141,7 +141,8 @@ sign-in, including after reboot, launches the tray app with its remembered mode.
 
 The setting is the `padfan` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and points to the executable
-you turned it on from. If you move that file, turn the setting off and on again.
+you turned it on from. If you started that copy with `--config`, sign-in uses the same
+settings file. If you move either file, turn the setting off and on again.
 A `padfan.lnk` shortcut in your Startup folder, which the 0.1.0 instructions
 created, also counts as on; turning the setting off removes it. If you disable
 padfan under **Startup apps** in Windows Settings, that takes precedence and the
