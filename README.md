@@ -89,11 +89,11 @@ install and configure padfan for you. Give it this prompt:
 
 ```text
 Set up padfan on this laptop. Follow the instructions at
-https://raw.githubusercontent.com/pszemraj/padfan/main/.claude/skills/setup-padfan/SKILL.md
+https://raw.githubusercontent.com/pszemraj/padfan/main/.agents/skills/setup-padfan/SKILL.md
 ```
 
-It will ask before installing anything. In Claude Code, you can also run
-`/setup-padfan` from a checkout of this repository.
+It will ask before installing anything. In a checkout of this repository, coding agents
+that support skills can also use `setup-padfan` directly.
 
 ## Tray controls
 
