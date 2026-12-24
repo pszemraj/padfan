@@ -534,10 +534,12 @@ impl Panel {
     }
 
     /// Updates the displayed values, repainting only when they change.
-    pub(crate) fn update(&self, view: View) {
+    pub(crate) fn update(&self, view: &View) {
         let changed = with(|state| {
-            let changed = state.view.as_ref() != Some(&view);
-            state.view = Some(view);
+            let changed = state.view.as_ref() != Some(view);
+            if changed {
+                state.view = Some(view.clone());
+            }
             changed
         });
         if changed {

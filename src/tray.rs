@@ -1,14 +1,16 @@
 //! Notification-area mode menu and the controller worker's lifetime.
 
+use std::cell::RefCell;
 use std::io;
 use std::path::Path;
 use std::ptr::null_mut;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::controller;
@@ -65,16 +67,21 @@ impl Shell {
         }
     }
 
-    fn refresh(&mut self, mode: Curve, sign_in: bool, status: &Status) {
+    /// Corrects the check marks, which toggle themselves when clicked.
+    fn mark(&self, view: &View) {
         for (item, candidate) in self.modes.iter().zip(Curve::ALL) {
-            item.set_checked(candidate == mode);
+            item.set_checked(candidate == view.mode);
         }
-        self.sign_in.set_checked(sign_in);
-        let line = status.line();
+        self.sign_in.set_checked(view.sign_in);
+    }
+
+    fn refresh(&mut self, view: &View) {
+        let line = view.status.line();
         if self.status.text() != line {
             self.status.set_text(line);
         }
-        let next = (status.tooltip(mode.label()), status.fault.is_some());
+        let tooltip = view.status.tooltip(view.mode.label());
+        let next = (tooltip, view.status.fault.is_some());
         if self.shown.as_ref() == Some(&next) {
             return;
         }
@@ -99,26 +106,64 @@ fn show_error(error: &str) {
     };
 }
 
-// A thread timer wakes GetMessage even if no tray/menu event arrives, so the
-// owning UI thread can observe worker termination without busy polling.
-struct PollTimer(usize);
+/// Everything on screen that follows the controller.
+struct Display {
+    shell: Shell,
+    panel: Rc<Panel>,
+    statuses: Receiver<Status>,
+    view: View,
+}
 
-impl PollTimer {
-    fn new() -> io::Result<Self> {
-        // SAFETY: request a thread message timer, with no callback or HWND.
-        let timer = unsafe { SetTimer(null_mut(), 0, 100, None) };
-        if timer == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(Self(timer))
+impl Display {
+    fn refresh(&mut self) {
+        if let Some(status) = self.statuses.try_iter().last() {
+            self.view.status = status;
         }
+        self.shell.refresh(&self.view);
+        self.panel.update(&self.view);
     }
 }
 
-impl Drop for PollTimer {
+thread_local! {
+    // While a menu, message box or window drag is open, Windows runs its own message
+    // loop and only callbacks reach this thread's state. Never hold this borrow across
+    // a call that can start such a loop.
+    static DISPLAY: RefCell<Option<Display>> = const { RefCell::new(None) };
+}
+
+fn with<T>(change: impl FnOnce(&mut Display) -> T) -> Option<T> {
+    DISPLAY.with_borrow_mut(|display| display.as_mut().map(change))
+}
+
+unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+    with(Display::refresh);
+}
+
+/// Shows a display and updates it until dropped.
+///
+/// The timer also wakes `GetMessage`, so the UI thread can observe worker termination
+/// without busy polling.
+struct Updates(usize);
+
+impl Updates {
+    fn start(mut display: Display) -> io::Result<Self> {
+        display.refresh();
+        DISPLAY.set(Some(display));
+        // SAFETY: a thread timer without a window; its callback is a static function.
+        let updates = Self(unsafe { SetTimer(null_mut(), 0, 100, Some(tick)) });
+        if updates.0 == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(updates)
+    }
+}
+
+impl Drop for Updates {
     fn drop(&mut self) {
         // SAFETY: this is the timer ID returned to this thread by SetTimer.
         unsafe { KillTimer(null_mut(), self.0) };
+        // Removes the tray icon, after returning the borrow.
+        drop(DISPLAY.take());
     }
 }
 
@@ -169,16 +214,21 @@ pub(crate) fn run(
 ) -> io::Result<()> {
     theme::follow_system_menus();
     let editor = Editor::new()?;
-    let panel = Panel::new()?;
+    let panel = Rc::new(Panel::new()?);
     // Whether the current left click on the icon is closing the panel.
     let mut closing = false;
-    let mut sample = Status::default();
-    let status_item = MenuItem::new(sample.line(), false, None);
-    let modes =
-        Curve::ALL.map(|mode| CheckMenuItem::new(mode.label(), true, mode == settings.mode, None));
-    let edit = MenuItem::new("Edit custom curve…", true, None);
     // If this query fails, choosing the item repeats it and shows the error.
     let mut sign_in = startup::enabled().unwrap_or(false);
+    let view = View {
+        mode: settings.mode,
+        points: settings.points(settings.mode),
+        status: Status::default(),
+        sign_in,
+    };
+    let status_item = MenuItem::new(view.status.line(), false, None);
+    let modes =
+        Curve::ALL.map(|mode| CheckMenuItem::new(mode.label(), true, mode == view.mode, None));
+    let edit = MenuItem::new("Edit custom curve…", true, None);
     let sign_in_item = CheckMenuItem::new("Start at sign-in", true, sign_in, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
@@ -204,13 +254,13 @@ pub(crate) fn run(
     let tray = TrayIconBuilder::new()
         .with_id("padfan")
         .with_menu(Box::new(menu))
-        .with_tooltip(sample.tooltip(settings.mode.label()))
+        .with_tooltip(view.status.tooltip(view.mode.label()))
         .with_menu_on_left_click(false)
         .with_menu_on_right_click(true)
         .with_icon(icons[0].clone())
         .build()
         .map_err(other)?;
-    let mut shell = Shell {
+    let shell = Shell {
         tray,
         icons,
         status: status_item,
@@ -220,11 +270,16 @@ pub(crate) fn run(
         quit,
         shown: None,
     };
-    let _timer = PollTimer::new()?;
+    let (sender, statuses) = mpsc::channel();
+    let _updates = Updates::start(Display {
+        shell,
+        panel: Rc::clone(&panel),
+        statuses,
+        view,
+    })?;
 
     // All GUI creation completed before the only thread allowed to write the pad starts.
     let (updates, receiver) = mpsc::channel();
-    let (sender, statuses) = mpsc::channel();
     let link = controller::Link {
         updates: receiver,
         status: sender,
@@ -273,10 +328,12 @@ pub(crate) fn run(
                 }
             }
 
+            let mut changed = false;
             let chosen = MenuEvent::receiver()
                 .try_iter()
-                .filter_map(|event| shell.action(event.id()));
+                .filter_map(|event| with(|display| display.shell.action(event.id())).flatten());
             for action in chosen.chain(panel.take_action()) {
+                changed = true;
                 match action {
                     Action::Quit => break 'ui,
                     Action::Edit => {
@@ -300,6 +357,7 @@ pub(crate) fn run(
             }
 
             if let Some(points) = editor.take_points() {
+                changed = true;
                 let next = Settings {
                     mode: Curve::Custom,
                     custom: points,
@@ -310,17 +368,15 @@ pub(crate) fn run(
                 }
             }
 
-            if let Some(next) = statuses.try_iter().last() {
-                sample = next;
+            if changed {
+                with(|display| {
+                    display.view.mode = settings.mode;
+                    display.view.points = settings.points(settings.mode);
+                    display.view.sign_in = sign_in;
+                    display.shell.mark(&display.view);
+                    display.refresh();
+                });
             }
-            // Also corrects check marks, which toggle themselves when clicked.
-            shell.refresh(settings.mode, sign_in, &sample);
-            panel.update(View {
-                mode: settings.mode,
-                points: settings.points(settings.mode),
-                status: sample.clone(),
-                sign_in,
-            });
         }
         Ok(())
     })();
