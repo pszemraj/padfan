@@ -91,8 +91,9 @@ A curve needs at least two points, with increasing temperatures from 1–125°C 
 speeds from 500–2700 RPM. The editor outlines and explains an invalid value as you
 type, and enables **Save** and **Add point** once it is fixed. Until then it keeps what
 you typed while you change other points. **Save** or Enter stores the points,
-selects Custom and applies it in the running app. **Cancel**, Esc or closing the
-editor discards unsaved changes.
+selects Custom and applies it in the running app. If a button has the keyboard focus,
+Enter presses that button instead. **Cancel**, Esc or closing the editor discards
+unsaved changes.
 
 Interpolation and rounding work the same as the built-in curves. Missing CPU
 readings continue to hold the last good demand, including during mode changes.
