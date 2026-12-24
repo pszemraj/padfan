@@ -76,20 +76,21 @@ using an isolated settings file, with live temperature and pad control.
 
 | Area | Result |
 | --- | --- |
-| Static checks | Formatting, Clippy with warnings denied, 22 unit tests and the release build passed. |
+| Static checks | Formatting, Clippy with warnings denied, 27 unit tests and the release build passed. |
 | Unplugging the pad | After a physical unplug, the menu and panel reported the missing pad and padfan kept running. After reconnecting, it resumed control and the normal status returned. |
-| Panel | Opened and closed from the icon; all four modes, keyboard selection, Esc, Edit and Quit worked. |
+| Panel | Opened and closed from the icon; all four modes, keyboard selection, Esc, Edit and Quit worked. With the pad held open by another program, it showed the whole error. Warnings for a missing ASUS driver were only rendered from sample data. |
 | Losing focus | With real input, a click elsewhere closed the panel at once; Alt+Tab and the Start menu closed it within a second. It stayed open under Snipaste's capture overlay, which detected it as a window. |
-| Menu | Status line, all four modes and check marks correct. |
-| Curve editor | Graph and table editing, arrow-key steps, adding and removing points, the two-point minimum, scrolling through 12 points, inline errors, disabled Save, Cancel, Save, and reload after restart all matched expected values. |
+| Menu | Status line, all four modes and check marks correct. A pad fault that began while the menu was open appeared in it, and so did the recovery. |
+| Curve editor | Graph and table editing, arrow-key steps, adding and removing points, the two-point minimum, scrolling through 12 points, undo after scrolling, inline errors, disabled Save, unfinished input kept during other edits, Esc during a drag, Cancel, Save, and reload after restart all matched expected values. |
 | Competing apps | `run` refused to start while a process named `RazerAppEngine.exe` (Synapse 4) was running. The process was a stand-in, not Synapse itself. |
-| Start at sign-in | Run entry and Startup shortcut were correct after each change, with and without an existing shortcut, and after restart. No combination registered two launches. |
+| Start at sign-in | Run entry and Startup shortcut were correct after each change, with and without an existing shortcut, and after restart. No combination registered two launches. The command registered by a copy started with `--config`, run from another folder, loaded the same settings file. |
 | Missing tray icon | With the icon removed from the shell, padfan kept running and restored it when the taskbar was announced again. |
 | Appearance | Dark and light themes at 200% scaling; dark at 96 DPI through a Windows compatibility layer. |
-| Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU was 1.7% of one core, against 1.9% for 0.1.0 in the same run. |
+| Resources | GDI, window and kernel handle counts did not grow after 300 extra repaints of the panel and editor. Idle CPU was 1.6% of one core, against 1.9% for 0.1.0 in the same run. |
 | Launch styles | The panel stayed hidden at startup and opened normally from both a regular and a hidden launch. |
 | Dependencies | The executable no longer imports `VCRUNTIME140.dll` or the Universal C Runtime. |
-| Setup instructions | The README's and setup skill's commands ran in order in Windows PowerShell 5.1 and PowerShell 7, from clone and build to launching the installed copy. They cloned a local copy of the repository, and the user folders and sign-in entry were redirected to temporary ones. |
+| Setup instructions | The README's and setup skill's commands ran in order in Windows PowerShell 5.1 and PowerShell 7, from clone and build to launching the installed copy. The skill's also updated a copy in another folder that had its own settings file. They cloned a local copy of the repository, and the user folders and sign-in entry were redirected to temporary ones. |
+| Failed updates | With `git` or `cargo` replaced by a command that fails, or `cargo` missing, neither the update commands in the [reference](reference.md#updating-and-removing-padfan) nor the skill's build step replaced or offered an older build. |
 
 ### 0.1.0 (2026-12-23)
 
