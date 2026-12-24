@@ -1,6 +1,6 @@
 ---
 name: setup-padfan
-description: Check whether this Windows laptop can run padfan, then install, configure and verify it. Use when the user wants padfan set up or updated on their own machine. Not for developing padfan.
+description: Check whether this Windows laptop can run padfan, then build it from source, install, configure and verify it. Use when the user wants padfan set up or updated on their own machine. Not for developing padfan.
 ---
 
 # Set up padfan
@@ -9,8 +9,8 @@ padfan is a Windows tray app that sets a Razer Laptop Cooling Pad's fan speed fr
 the laptop's CPU temperature. Follow these steps in order, in PowerShell, as the
 normal user.
 
-Do not elevate, install drivers, change security settings, or close the user's other
-apps. If a step needs one of those, explain why and let the user do it.
+Do not elevate, install drivers or build tools, change security settings, or close the
+user's other apps. If a step needs one of those, explain why and let the user do it.
 
 Later steps reuse `$new` and `$exe`. If your shell does not keep variables between
 calls, set them again.
@@ -28,6 +28,8 @@ Get-PnpDevice -PresentOnly |
 Get-Process |
     Where-Object { $_.ProcessName -match 'synapse|^RazerAppEngine$|^fancontrol$|^openblade|^r-helper|^padfan$' } |
     Select-Object ProcessName, Id, Path | Format-List
+Get-Command git, cargo -ErrorAction SilentlyContinue | Select-Object Name, Source | Format-List
+if (Get-Command rustc -ErrorAction SilentlyContinue) { rustc -vV }
 ```
 
 Work down this table. Whenever the user has to change something, run the check again
@@ -40,6 +42,7 @@ afterwards.
 | No ASUS System Control Interface, on another brand | Stop. padfan can't read this laptop's temperature yet; see [issue 1](https://github.com/pszemraj/padfan/issues/1). |
 | No device with `VID_1532&PID_0F43` | Ask the user to connect the pad's USB cable and power adapter and press its power button. Other cooling pads are not supported. |
 | Synapse, RazerAppEngine, FanControl, OpenBlade or R-Helper is running | Ask the user to quit it. padfan won't run beside it. |
+| Git or cargo is missing, or the `host` line is not `x86_64-pc-windows-msvc` | Ask the user to install [Git](https://git-scm.com/downloads/win) or [Rust](https://rustup.rs/) with the MSVC toolchain and Visual C++ build tools. |
 | padfan is running | This is an update. Note its path, and keep the user's mode and sign-in setting. |
 
 ## 2. Ask the user once
@@ -49,10 +52,11 @@ Say what will happen, then get their answers in one message:
 - padfan turns the pad's lights off while it runs. There is no setting for this.
 - Quitting padfan leaves the fan at its last speed. The pad's own fan button changes
   it; holding that button for three seconds stops the fan.
-- `padfan.exe` is not code-signed.
+- padfan is built from source, and the checkout is kept for later updates.
 
-Ask whether to go ahead. For a new install, also ask which mode to start in and
-whether padfan should start when they sign in:
+Ask whether to go ahead and where to keep the checkout, unless you are already in one.
+For a new install, also ask which mode to start in and whether padfan should start when
+they sign in:
 
 | Mode | Fan speed |
 | --- | --- |
@@ -62,25 +66,27 @@ whether padfan should start when they sign in:
 
 They can switch modes or draw their own curve later from the tray icon.
 
-## 3. Get padfan
+## 3. Build padfan
+
+In the directory the user chose:
 
 ```powershell
-$work = Join-Path $env:TEMP 'padfan-setup'
-New-Item -ItemType Directory -Path $work -Force | Out-Null
-$zip = Join-Path $work 'padfan.zip'
-Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/pszemraj/padfan/releases/latest/download/padfan-windows-x86_64.zip' -OutFile $zip
-& "$env:SystemRoot\System32\tar.exe" -xf $zip -C $work
-$new = (Get-ChildItem -LiteralPath $work -Recurse -Filter padfan.exe | Select-Object -First 1).FullName
+git clone https://github.com/pszemraj/padfan.git
+cd padfan
+cargo build --release
+$new = (Resolve-Path .\target\release\padfan.exe).Path
 & $new --version | Out-Host
 ```
 
-These steps need version 0.1.1 or newer. If the download is older, tell the user and
-offer to build from source instead.
+In an existing checkout, skip the first two lines. For an update, run
+`git pull --ff-only` in their place; if that fails or there are uncommitted changes,
+ask the user what to do.
 
-To build from source, follow the
-[README](https://github.com/pszemraj/padfan#build-from-source) as far as
-`cargo build --release`, then set `$new` to the full path of
-`target\release\padfan.exe`.
+| Build error | What to do |
+| --- | --- |
+| `link.exe` not found | The Visual C++ build tools are missing. Ask the user to install them. |
+| A package needs a newer `rustc` | Ask whether you may run `rustup update stable`. |
+| `padfan.exe` can't be replaced | padfan is running from this checkout. Ask the user to choose **Quit**, then build again. |
 
 ## 4. Test it before installing
 
@@ -162,10 +168,10 @@ may be under **Show hidden icons**, and tell you what the panel says:
 - For a warning, look it up in the
   [status messages](https://github.com/pszemraj/padfan/blob/main/docs/hardware.md#status-messages).
 
-Don't report success until they have confirmed it. Then delete the `padfan-setup`
-folder you created, and tell the user:
+Don't report success until they have confirmed it. Then tell the user:
 
-- where padfan is installed, and which mode and sign-in setting you chose;
+- where the checkout and the installed copy are, and which mode and sign-in setting
+  you chose;
 - that clicking the icon switches modes, edits the custom curve and changes the
   sign-in setting;
 - that [the reference](https://github.com/pszemraj/padfan/blob/main/docs/reference.md#updating-and-removing-padfan)
