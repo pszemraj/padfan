@@ -11,15 +11,25 @@ mod curve;
 #[cfg(windows)]
 mod editor;
 #[cfg(windows)]
+mod graph;
+#[cfg(windows)]
 mod hardware;
 #[cfg(windows)]
-mod icon;
+mod paint;
+#[cfg(windows)]
+mod panel;
 #[cfg(any(windows, test))]
 mod protocol;
 #[cfg(windows)]
 mod session;
 #[cfg(any(windows, test))]
 mod settings;
+#[cfg(windows)]
+mod startup;
+#[cfg(any(windows, test))]
+mod status;
+#[cfg(windows)]
+mod theme;
 #[cfg(windows)]
 mod tray;
 
@@ -78,7 +88,7 @@ fn execute(options: cli::Options) -> std::io::Result<()> {
             if let Some(curve) = curve {
                 settings.mode = curve;
             }
-            tray::run(session, settings, path)
+            tray::run(session, settings, &path, options.config.as_deref())
         }
         cli::Command::Run { curve, quiet } => {
             let settings = settings::Settings::load(&path()?)?;

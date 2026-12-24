@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" role="img" aria-labelledby="t d" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <title id="t">Fan target by CPU temperature for each preset</title>
+  <desc id="d">Quiet stays near 500 to 1000 RPM until 85 °C, then climbs to 2550 at 100 °C. Medium rises steadily from 1000 to 2200 RPM at 90 °C. Aggressive reaches 2000 RPM at 55 °C and 2700 at 80 °C.</desc>
+  <rect width="800" height="360" rx="14" fill="#181d24"/>
+  <g stroke="#37424f">
+    <path d="M64 312.0H736"/>
+    <path d="M64 256.1H736"/>
+    <path d="M64 200.2H736"/>
+    <path d="M64 144.3H736"/>
+    <path d="M64 88.4H736"/>
+  </g>
+  <g fill="#9cabb8" text-anchor="end">
+    <text x="54" y="316.5">500</text>
+    <text x="54" y="260.6">1000</text>
+    <text x="54" y="204.7">1500</text>
+    <text x="54" y="148.8">2000</text>
+    <text x="54" y="92.9">2500</text>
+  </g>
+  <g fill="#9cabb8" text-anchor="middle">
+    <text x="64.0" y="336">40 °C</text>
+    <text x="176.0" y="336">50 °C</text>
+    <text x="288.0" y="336">60 °C</text>
+    <text x="400.0" y="336">70 °C</text>
+    <text x="512.0" y="336">80 °C</text>
+    <text x="624.0" y="336">90 °C</text>
+    <text x="736.0" y="336">100 °C</text>
+  </g>
+  <text x="24" y="32" fill="#9cabb8">Fan target (RPM)</text>
+  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#1fa8c4" d="M64.0 312.0 176.0 312.0 232.0 306.4 512.0 261.7 568.0 256.1 624.0 149.9 736.0 82.8"/>
+    <path stroke="#9a7cf0" d="M64.0 256.1 176.0 228.1 232.0 217.0 512.0 149.9 568.0 133.1 624.0 121.9 736.0 121.9"/>
+    <path stroke="#e0851f" d="M64.0 256.1 176.0 183.4 232.0 144.3 512.0 66.0 568.0 66.0 624.0 66.0 736.0 66.0"/>
+  </g>
+  <g fill="#f0f6fa" font-size="14" font-weight="600">
+    <text x="411.2" y="303.8">Quiet</text>
+    <text x="366.4" y="210.8">Medium</text>
+    <text x="310.4" y="108.4" text-anchor="end">Aggressive</text>
+  </g>
+  <path d="M500 28h18" stroke="#1fa8c4" stroke-width="3" stroke-linecap="round"/><text x="526" y="32" fill="#f0f6fa">Quiet</text>
+  <path d="M588 28h18" stroke="#9a7cf0" stroke-width="3" stroke-linecap="round"/><text x="614" y="32" fill="#f0f6fa">Medium</text>
+  <path d="M684 28h18" stroke="#e0851f" stroke-width="3" stroke-linecap="round"/><text x="710" y="32" fill="#f0f6fa">Aggressive</text>
+</svg>

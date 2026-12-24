@@ -64,15 +64,15 @@ const RUN_HELP: &str = "Usage: padfan run [--curve NAME] [-q|--quiet]
   -q, --quiet    Suppress output and launch without attaching a console
   -h, --help     Show this help
 
-The quiet curve reproduces the saved custom Synapse CPU Quiet profile:
-500 RPM through 50 C, 1000 at 85 C, 1950 at 90 C, and 2550 at 100 C.
---quiet controls output, independently of --curve.
+The quiet curve holds 500 RPM through 50 C, then reaches 1000 at 85 C,
+1950 at 90 C, and 2550 at 100 C. Compare all curves with padfan curves.
+--quiet controls output, independently of --curve quiet.
 Stop with Ctrl+C or padfan stop. Stopping retains the last fan demand.";
 
 const TRAY_HELP: &str = "Usage: padfan tray [--curve NAME]
 
-Click or right-click the tray icon to choose Quiet, Medium, Aggressive or Custom.
-Edit Custom opens a small curve editor. Custom starts as a copy of Medium.
+Click the tray icon for live status and fan modes; right-click it for a menu.
+Edit custom curve opens a graph of Custom, which starts as a copy of Medium.
 The selected mode and Custom points are remembered in the settings file.
 
   --curve NAME   Override the remembered mode for this launch

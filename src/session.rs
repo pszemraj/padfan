@@ -143,7 +143,8 @@ impl Session {
         if exists {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "padfan is already running",
+                "padfan is already running; use its fan icon in the notification area \
+                 (it may be under Show hidden icons) or run padfan stop",
             ));
         }
         check_controllers()?;
@@ -191,10 +192,15 @@ impl Session {
 ///
 /// # Errors
 ///
-/// Returns the OS error if the stop event cannot be opened or signalled.
+/// Returns `NotFound` if padfan is not running in this session, or the OS error
+/// if the stop event cannot be opened or signalled.
 pub(crate) fn stop() -> io::Result<()> {
     // SAFETY: NUL-terminated event name, uniquely owned handle, synchronous signal.
-    let event = handle(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide(STOP_EVENT).as_ptr()) })?;
+    let event = handle(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide(STOP_EVENT).as_ptr()) })
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::new(error.kind(), "padfan is not running"),
+            _ => error,
+        })?;
     if unsafe { SetEvent(event.as_raw_handle()) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -233,7 +239,9 @@ pub(crate) fn check_controllers() -> io::Result<()> {
             .position(|&ch| ch == 0)
             .unwrap_or(entry.szExeFile.len());
         let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_ascii_lowercase();
+        // Synapse 4 runs as RazerAppEngine.exe.
         if name.contains("synapse")
+            || name == "razerappengine.exe"
             || name == "fancontrol.exe"
             || name.starts_with("openblade")
             || name.starts_with("r-helper")

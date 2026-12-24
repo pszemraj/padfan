@@ -2,12 +2,21 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crate::curve::{Curve, Demand, Point};
 use crate::hardware::{Cpu, Pad};
 use crate::session::{self, ResumeNotification, Session};
+use crate::status::{Fault, Status};
+
+/// The controller's channels to and from the tray.
+pub(crate) struct Link {
+    /// Profile names and validated curve points. Dropping all senders requests shutdown.
+    pub(crate) updates: Receiver<(Curve, Vec<Point>)>,
+    /// Receives each sample that differs from the previous one.
+    pub(crate) status: Sender<Status>,
+}
 
 /// Reads and prints CPU temperature, controller feedback, brightness and saved presets.
 /// No fan-demand, brightness or preset-setting commands are sent.
@@ -65,8 +74,7 @@ pub(crate) fn run(curve: Curve, points: Vec<Point>, quiet: bool) -> io::Result<(
 /// * `session` - Shared session guard retained by the UI through its cleanup.
 /// * `curve` - Initial profile name.
 /// * `points` - Initial points meeting [`crate::curve::interpolate`]'s preconditions.
-/// * `updates` - Receiver of profile names and validated curve points. Dropping
-///   all senders requests shutdown.
+/// * `link` - Channels carrying mode changes in and status out.
 ///
 /// # Returns
 ///
@@ -85,9 +93,9 @@ pub(crate) fn run_updates(
     session: Arc<Session>,
     curve: Curve,
     points: Vec<Point>,
-    updates: Receiver<(Curve, Vec<Point>)>,
+    link: Link,
 ) -> io::Result<()> {
-    control_loop(&session, curve, points, true, None, Some(&updates))
+    control_loop(&session, curve, points, true, None, Some(&link))
 }
 
 // The physical test uses a deadline and forbids commands below its starting RPM.
@@ -97,7 +105,7 @@ fn control_loop(
     points: Vec<Point>,
     quiet: bool,
     test: Option<(Instant, u16)>,
-    updates: Option<&Receiver<(Curve, Vec<Point>)>>,
+    link: Option<&Link>,
 ) -> io::Result<()> {
     let resume = ResumeNotification::listen()?;
     let mut cpu = None;
@@ -107,11 +115,12 @@ fn control_loop(
         println!("Curve: {}", curve.name());
     }
     let mut last_error = String::new();
+    let mut last_status = Status::default();
     let mut tested_demand = false;
     while !session.stopped(0)? && test.is_none_or(|(deadline, _)| Instant::now() < deadline) {
-        if let Some(updates) = updates {
+        if let Some(link) = link {
             loop {
-                match updates.try_recv() {
+                match link.updates.try_recv() {
                     Ok((mode, points)) => {
                         curve = mode;
                         demand.set_points(points);
@@ -175,20 +184,41 @@ fn control_loop(
             }
             Ok::<_, io::Error>(())
         })();
-        let error = match result {
+        let celsius = temperature.as_ref().ok().copied();
+        let (error, fault) = match result {
             Err(error) => {
                 if test.is_some() {
                     return Err(error);
                 }
                 pad = None;
                 demand.reconnect();
-                error.to_string()
+                let fault = if error.kind() == io::ErrorKind::NotFound {
+                    Fault::PadMissing
+                } else {
+                    Fault::Pad
+                };
+                (error.to_string(), Some((fault, error.to_string())))
             }
-            Ok(()) => temperature
-                .err()
-                .map(|error| format!("temperature unavailable; holding demand: {error}"))
-                .unwrap_or_default(),
+            Ok(()) => match temperature {
+                Err(error) => (
+                    format!("temperature unavailable; holding demand: {error}"),
+                    Some((Fault::Sensor, error.to_string())),
+                ),
+                Ok(_) => (String::new(), None),
+            },
         };
+        if let Some(link) = link {
+            let status = Status {
+                temperature: celsius,
+                rpm: demand.applied(),
+                fault,
+            };
+            if status != last_status {
+                // A closed channel means the tray is exiting and will stop this loop.
+                let _ = link.status.send(status.clone());
+                last_status = status;
+            }
+        }
         if !quiet && !error.is_empty() && error != last_error {
             eprintln!("{error}");
         }
