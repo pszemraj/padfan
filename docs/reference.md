@@ -12,10 +12,9 @@ $exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
 & $exe curves | Out-Host
 ```
 
-For a copy you have not installed, open PowerShell in its folder and use
-`$exe = (Resolve-Path .\padfan.exe).Path`. A source build puts that folder at
-`target\release` in the checkout. Piping to `Out-Host` makes PowerShell wait for
-the command and show its output in order.
+To run a build without installing it, open PowerShell in the checkout and use
+`$exe = (Resolve-Path .\target\release\padfan.exe).Path`. Piping to `Out-Host` makes
+PowerShell wait for the command and show its output in order.
 
 ## Foreground control and stopping
 
@@ -163,17 +162,16 @@ $link.Save()
 
 ## Updating and removing padfan
 
-To update an installed copy, choose **Quit**, rebuild from the checkout, then
-replace the installed executable:
+To update an installed copy, choose **Quit**, then rebuild and replace the installed
+executable from PowerShell in the checkout:
 
 ```powershell
+git pull --ff-only
+cargo build --release
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\padfan\padfan.exe'
 Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
 Start-Process -FilePath $exe -WindowStyle Hidden
 ```
-
-For a downloaded release, choose **Quit** and repeat the
-[install step](../README.md#install-for-your-user) from the newly extracted folder.
 
 To disable sign-in launch, turn off **Start at sign-in** in the tray panel or menu.
 

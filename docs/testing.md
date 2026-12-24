@@ -89,7 +89,7 @@ using an isolated settings file, with live temperature and pad control.
 | Resources | GDI, window and kernel handle counts were unchanged after 300 extra repaints of the panel and editor. Idle CPU was 1.7% of one core, against 1.9% for 0.1.0 in the same run. |
 | Launch styles | The panel stayed hidden at startup and opened normally from both a regular and a hidden launch. |
 | Dependencies | The executable no longer imports `VCRUNTIME140.dll` or the Universal C Runtime. |
-| Setup skill | Every command except the public download ran in Windows PowerShell 5.1 and PowerShell 7, with the user folders and sign-in entry redirected to temporary ones. |
+| Setup instructions | The README's and setup skill's commands ran in order in Windows PowerShell 5.1 and PowerShell 7, from clone and build to launching the installed copy. They cloned a local copy of the repository, and the user folders and sign-in entry were redirected to temporary ones. |
 
 ### 0.1.0 (2026-12-23)
 

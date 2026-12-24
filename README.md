@@ -20,9 +20,8 @@ Synapse. It currently supports ASUS laptops:
 You need 64-bit Windows, the
 [Razer Laptop Cooling Pad](https://www.razer.com/gaming-pc-accessories/razer-laptop-cooling-pad)
 (USB ID `1532:0F43`) and an ASUS laptop that reports its CPU temperature through
-ASUS's driver. Nothing in
-padfan depends on a particular model or CPU brand, but it has only been tested on
-one laptop.
+ASUS's driver. Nothing in padfan depends on a particular model or CPU brand, but it
+has only been tested on one laptop.
 
 | Setup | Status |
 | --- | --- |
@@ -36,19 +35,39 @@ Most ASUS laptops already have the driver. To check, open Device Manager and loo
 under **System devices** for **ASUS System Control Interface**. If it's missing,
 follow [ASUS's download instructions](https://www.asus.com/support/faq/1039718/).
 
-## Download and first use
+## Build and first use
 
-1. Close Razer Synapse and any other app that controls the pad. padfan won't run
-   alongside Synapse, FanControl, OpenBlade or R-Helper.
-2. Download the [Windows x64 ZIP](https://github.com/pszemraj/padfan/releases/latest/download/padfan-windows-x86_64.zip),
-   extract it and open `padfan.exe`. It isn't code-signed, so Windows may show a
-   warning; **More info**, then **Run anyway** continues.
-3. Find the fan icon in the notification area. There is no main window. Look under
-   **Show hidden icons** if you don't see it, and drag it onto the taskbar to keep
-   it visible.
-4. Click the icon. A CPU temperature and fan target mean padfan is working. If you
-   see a warning instead, look it up under
-   [status messages](docs/hardware.md#status-messages).
+You build padfan from source. You need Git, a current stable
+[Rust](https://rustup.rs/) with the MSVC toolchain, and the Visual C++ build tools,
+which the Rust installer can set up for you. See
+[Releases](https://github.com/pszemraj/padfan/releases) for what changed in each
+version.
+
+First close Razer Synapse and any other app that controls the pad, and choose **Quit**
+if padfan is already running. padfan won't run alongside Synapse, FanControl,
+OpenBlade or R-Helper.
+
+From PowerShell in the directory where you want the checkout (skip `git clone` and
+`cd` if you already have it):
+
+```powershell
+git clone https://github.com/pszemraj/padfan.git
+cd padfan
+cargo build --release
+$exe = (Resolve-Path .\target\release\padfan.exe).Path
+& $exe inspect | Out-Host
+& $exe curves | Out-Host
+Start-Process -FilePath $exe
+```
+
+`inspect` prints CPU temperature, fan feedback, brightness and saved presets, without
+changing anything. If it shows a temperature, your laptop is supported. `curves`
+prints the RPM targets for each mode. The last command opens the tray app.
+
+Find the fan icon in the notification area; there is no main window. Look under **Show
+hidden icons** if you don't see it, and drag it onto the taskbar to keep it visible.
+Click it: a CPU temperature and fan target mean padfan is working. If you see a warning
+instead, look it up under [status messages](docs/hardware.md#status-messages).
 
 The first launch uses **Aggressive**, which runs the fan at up to 2700 RPM. Pick a
 quieter mode from the same panel.
@@ -65,8 +84,8 @@ Before you rely on it, know that:
 
 ### Let a coding agent set it up
 
-An agent that can run PowerShell on your laptop can check compatibility, install
-padfan and configure it for you. Give it this prompt:
+An agent that can run PowerShell on your laptop can check compatibility, then build,
+install and configure padfan for you. Give it this prompt:
 
 ```text
 Set up padfan on this laptop. Follow the instructions at
@@ -75,25 +94,6 @@ https://raw.githubusercontent.com/pszemraj/padfan/main/.claude/skills/setup-padf
 
 It will ask before installing anything. In Claude Code, you can also run
 `/setup-padfan` from a checkout of this repository.
-
-### Build from source
-
-Building requires Git, Rust with the MSVC toolchain and C++ build tools. Choose
-**Quit** first if padfan is already running. From PowerShell in the directory where
-you want the checkout (skip `git clone` and `cd` if you already have it):
-
-```powershell
-git clone https://github.com/pszemraj/padfan.git
-cd padfan
-cargo build --release
-$exe = (Resolve-Path .\target\release\padfan.exe).Path
-& $exe inspect | Out-Host
-& $exe curves | Out-Host
-Start-Process -FilePath $exe
-```
-
-`inspect` prints CPU temperature, fan feedback, brightness and saved presets.
-`curves` prints the RPM targets for each mode. The last command opens the tray app.
 
 ## Tray controls
 
@@ -129,15 +129,14 @@ and the settings file.
 
 ## Install for your user
 
-Choose **Quit** if padfan is running. Open PowerShell in the folder containing
-`padfan.exe`; for a source build, run `cd .\target\release` from the checkout
-first. Copy the executable to a stable per-user location:
+Choose **Quit** if padfan is running. From PowerShell in the checkout, copy the
+executable you built to a stable per-user location:
 
 ```powershell
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\padfan'
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 $exe = Join-Path $installDir 'padfan.exe'
-Copy-Item -LiteralPath .\padfan.exe -Destination $exe -Force
+Copy-Item -LiteralPath .\target\release\padfan.exe -Destination $exe -Force
 Start-Process -FilePath $exe -WindowStyle Hidden
 ```
 
